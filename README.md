@@ -55,4 +55,4 @@ A new program on the robot is at your own risk. Make a backup of its memory firs
 
 ## License
 
-[MIT](LICENSE). What other people made: [THIRD-PARTY.md](THIRD-PARTY.md). Built together with Claude, an AI.
+[MIT](LICENSE). What other people made: [THIRD-PARTY.md](THIRD-PARTY.md).
