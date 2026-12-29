@@ -1,0 +1,17 @@
+# The packages in robot/.venv. Set them up with:  ~/homelab/robot/robot setup
+numpy==2.5.5
+websockets==17.4
+segno==1.6.6
+recurring-ical-events==3.10.3
+# recurring-ical-events needs these
+icalendar==7.3.3
+python-dateutil==4.0.0
+typing_extensions==4.16.0
+tzdata==2026.6
+x_wr_timezone==3.0.0
+bleak==3.1.0
+# bleak needs these on a Mac
+pyobjc-core==13.1
+pyobjc-framework-Cocoa==13.1
+pyobjc-framework-CoreBluetooth==13.1
+pyobjc-framework-libdispatch==13.1

@@ -1,0 +1,12 @@
+# What must not stay in the small, fast memory inside the chip
+#
+# Espressif's JPEG library keeps 28 kB of its code in there all day long. Boop needs it only when it takes a photo or gets a picture to show. From the
+# flash that takes a little longer, and nobody notices. (While something is written to the flash everybody waits a moment, as with all our code.)
+[scheme:boop_from_flash]
+entries:
+    iram -> flash_text
+
+[mapping:boop_jpeg]
+archive: libesp_new_jpeg.a
+entries:
+    * (boop_from_flash)

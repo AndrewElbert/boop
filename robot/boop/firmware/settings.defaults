@@ -1,0 +1,9 @@
+# What is different from M5Stack's own settings, for the robot and for the simulator
+CONFIG_LV_TXT_BREAK_CHARS=" -/"
+# LVGL's memory comes from components/boop/memory.cpp
+CONFIG_LV_USE_CLIB_MALLOC=n
+CONFIG_LV_USE_CUSTOM_MALLOC=y
+# it remembers for every object which kinds of colors and sizes it has at all. That spares 4 to 9 % of the work for a picture
+CONFIG_LV_OBJ_STYLE_CACHE=y
+# a "?" for letters that a font does not have would be a box in the middle of a sentence
+CONFIG_LV_USE_FONT_PLACEHOLDER=n

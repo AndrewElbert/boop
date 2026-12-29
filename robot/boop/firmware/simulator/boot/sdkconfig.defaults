@@ -1,0 +1,3 @@
+# Only for the stand-in, on top of the robot's settings (M5Stack's sdkconfig.defaults: flash, PSRAM, watchdogs and rollback stay as on Boop)
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="../partitions.csv"
+CONFIG_BT_ENABLED=n

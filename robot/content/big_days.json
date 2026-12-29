@@ -1,0 +1,7 @@
+[
+ {"day": "2026-12-31", "say": "first night|firework|parade|procession|ice sculpture",
+  "text": "First Night is free for everybody: live shows and ice sculptures at City Hall Plaza and Copley Square, the parade from Copley Square to Boston Common at 6 PM, fireworks over the Common at 7 PM and over the harbor at midnight",
+  "short": "free fireworks at 7 PM and at midnight",
+  "poster": {"title": "First Night: ice sculptures, a parade and fireworks", "time": "18:00", "hours": 6.5, "place": "Copley Square to Boston Common", "price": "free", "ages": "all ages", "kind": "fireworks", "way": "Copley, 1\u00a0min"},
+  "from": ["https://www.meetboston.com/events/festivals-and-annual-events/first-night-boston/", "https://www.boston.gov/news/traffic-advisory-first-night-boston-2027"]}
+]

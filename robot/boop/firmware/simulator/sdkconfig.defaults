@@ -1,0 +1,8 @@
+# Only for the simulator, on top of the robot's settings
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+CONFIG_ESP_TASK_WDT_EN=n
+CONFIG_BT_ENABLED=n
+CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
+# a network card that only the simulator has, and a pretend display cable that calls back from an interrupt
+CONFIG_ETH_USE_OPENETH=y
+CONFIG_ESP_TIMER_SUPPORTS_ISR_DISPATCH_METHOD=y

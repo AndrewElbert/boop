@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<!-- health.html - Boop's health at a glance: how he is, the curves of the last hours, and what was tried to make him better. Everything is in this one file; it loads nothing from anywhere.
+     It asks remote.py over the WebSocket /live, once a minute, and gets one message (dashboard.py). The secret key stands behind the # in the address, as on the phone page. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Boop's health</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#13111c">
+<meta name="color-scheme" content="dark">
+<meta name="referrer" content="no-referrer">
+<style>
+:root {
+  --bg: #13111c; --card: #211d31; --card2: #2b2640; --line: #3a3355; --ink: #f5f2ff; --dim: #b1aacb;
+  --good: #63e6a0; --watch: #ffcb57; --bad: #ff7a68; --none: #8f89a6; --series: #9d90e6; --round: 20px;
+  font: 16px/1.45 ui-rounded, "SF Pro Rounded", "Google Sans Text", "Google Sans", Roboto, system-ui, sans-serif;
+}
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+[hidden] { display: none !important; }
+html { background: var(--bg); }
+body { margin: 0; color: var(--ink); background: var(--bg); }
+h1, h2, h3, p, ul { margin: 0; padding: 0; } ul { list-style: none; }
+h1 { font-size: clamp(30px, 6vw, 48px); line-height: 1.1; letter-spacing: -.01em; } h2 { font-size: 22px; } h3 { font-size: 16.5px; line-height: 1.3; }
+button { font: inherit; color: inherit; } summary { cursor: pointer; } :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+#app { max-width: 1120px; margin: 0 auto; padding: max(20px, env(safe-area-inset-top)) 18px 40px; }
+.dim { color: var(--dim); } .small { font-size: 14.5px; } section { margin-top: 38px; }
+.gone { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* how he is */
+header { display: grid; grid-template-columns: auto 1fr; gap: 26px; align-items: center; }
+#face { width: clamp(118px, 22vw, 190px); display: block; } #face .shell { fill: #f4ecdc; } #face .edge { fill: #cfc5b1; } #face .glass { fill: #0c0a13; } #face .ink { fill: none; stroke: #fff; stroke-width: 7; stroke-linecap: round; stroke-linejoin: round; }
+#face .eye { fill: #fff; } #face .cheek { fill: #ff7ab5; opacity: .75; } #face .led { fill: var(--tone); } #face g[data-for] { display: none; }
+[data-face=good] g[data-for~=good], [data-face=watch] g[data-for~=watch], [data-face=bad] g[data-for~=bad], [data-face=silent] g[data-for~=silent] { display: block !important; }
+[data-face=good] { --tone: var(--good); } [data-face=watch] { --tone: var(--watch); } [data-face=bad] { --tone: var(--bad); } [data-face=silent] { --tone: var(--none); }
+#why { margin-top: 10px; max-width: 60ch; font-size: 17.5px; } #facts { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 4px 18px; }
+@media (prefers-reduced-motion: no-preference) { [data-face=good] #boop { animation: bob 3.4s ease-in-out infinite; } @keyframes bob { 50% { transform: translateY(-3px); } } }
+.alert { margin-top: 22px; background: var(--card); border-radius: var(--round); padding: 16px 18px; box-shadow: inset 0 0 0 2px var(--bad); } .alert code { background: var(--card2); padding: 2px 8px; border-radius: 8px; }
+#lost { box-shadow: inset 0 0 0 2px var(--watch); }
+
+/* part by part */
+.parts { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin-top: 14px; align-items: start; }
+.part { background: var(--card); border-radius: var(--round); } .part > summary { list-style: none; padding: 15px 16px; display: grid; grid-template-columns: 30px 1fr auto; gap: 2px 12px; align-items: center; border-radius: var(--round); }
+.part > summary::-webkit-details-marker { display: none; } .part svg { width: 26px; height: 26px; fill: none; stroke: var(--dim); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.state { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; font-size: 14.5px; } .state svg { width: 18px; height: 18px; stroke: none; }
+[data-level=good] { --tone: var(--good); } [data-level=watch] { --tone: var(--watch); } [data-level=bad] { --tone: var(--bad); } [data-level=unknown] { --tone: var(--none); }
+.meter { grid-column: 1 / -1; height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--tone) 24%, var(--card)); margin-top: 10px; overflow: hidden; } .meter i { display: block; height: 100%; border-radius: 4px; background: var(--tone); min-width: 8px; }
+.part p.first { grid-column: 1 / -1; margin-top: 9px; font-size: 14.5px; color: var(--dim); min-height: 2.9em; } .part ul { padding: 2px 16px 14px; } .part li { padding: 11px 0; border-top: 1px solid var(--line); }
+.part li > div { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; } .part li b { white-space: nowrap; } .part li p { color: var(--dim); font-size: 14px; margin-top: 2px; }
+
+/* over time */
+.bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-top: 14px; } .seg { display: flex; padding: 4px; border: 0; margin: 0; border-radius: 28px; background: var(--card); gap: 4px; }
+.seg span { display: flex; white-space: nowrap; min-height: 40px; padding: 0 clamp(10px, 3.2vw, 16px); border-radius: 22px; align-items: center; font-weight: 600; color: var(--dim); cursor: pointer; } .seg input:checked + span { background: var(--card2); color: var(--ink); } .seg input:focus-visible + span { outline: 3px solid var(--ink); }
+.keys { display: flex; flex-wrap: wrap; gap: 4px 16px; } .keys span { display: inline-flex; align-items: center; gap: 7px; } .keys svg { width: 16px; height: 16px; }
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 12px; margin-top: 14px; transition: opacity .2s; } .charts.old { opacity: .45; }
+.chart { background: var(--card); border-radius: var(--round); padding: 15px 16px 10px; position: relative; min-width: 0; } .chart .now { font-size: 24px; font-weight: 600; line-height: 1.2; white-space: nowrap; } .chart > div:first-child { display: flex; justify-content: space-between; gap: 12px; }
+.chart svg { display: block; width: 100%; height: 170px; margin-top: 8px; touch-action: pan-y; border-radius: 8px; } .chart text { fill: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; } .chart .empty { height: 170px; display: grid; place-items: center; text-align: center; color: var(--dim); margin-top: 8px; padding: 0 20px; }
+#tip { position: fixed; z-index: 5; pointer-events: none; background: #0c0a13; border-radius: 14px; padding: 10px 13px; box-shadow: 0 6px 24px #0009, inset 0 0 0 1px var(--line); font-size: 14px; max-width: 280px; } #tip div { display: flex; gap: 9px; align-items: baseline; white-space: nowrap; } #tip .on { color: var(--ink); }
+#tip p { white-space: normal; margin-top: 4px; } #tip i { width: 12px; height: 2px; background: var(--series); align-self: center; border-radius: 1px; flex: none; } #tip div:not(.on) i { visibility: hidden; }
+table { border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; } .scroll { overflow-x: auto; margin-top: 10px; background: var(--card); border-radius: var(--round); padding: 8px 16px; } th, td { text-align: right; padding: 7px 0 7px 20px; border-top: 1px solid var(--line); white-space: nowrap; } tr:first-child th { border-top: 0; } th:first-child, td:first-child { text-align: left; padding-left: 0; } th { color: var(--dim); font-weight: 600; }
+details.table { margin-top: 14px; } details.table > summary { color: var(--dim); display: inline-block; padding: 8px 0; }
+
+/* what was tried */
+.tries { display: grid; gap: 10px; margin-top: 14px; } .try { background: var(--card); border-radius: var(--round); padding: 14px 16px; display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; } .try p { grid-column: 1 / -1; } .try .note { color: var(--ink); }
+.none { background: var(--card); border-radius: var(--round); padding: 16px 18px; color: var(--dim); margin-top: 14px; }
+.budget { display: flex; flex-wrap: wrap; gap: 10px 26px; margin-top: 14px; } .budget span { display: inline-flex; align-items: center; gap: 8px; } .dots { display: inline-flex; gap: 4px; } .dots i { width: 10px; height: 10px; border-radius: 50%; background: var(--card2); } .dots i.on { background: var(--series); } .dots.fail i.on { background: var(--bad); }
+.visits { margin-top: 12px; display: grid; gap: 6px; } footer { margin-top: 38px; color: var(--dim); font-size: 14.5px; }
+@media (max-width: 620px) { header { gap: 16px; } #why { font-size: 16px; } .part p.first { min-height: 0; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="lost" class="alert" hidden></div>
+  <main id="main" hidden>
+    <header id="top" data-face="silent">
+      <svg id="face" viewBox="0 0 200 176" role="img" aria-labelledby="how"><g id="boop">
+        <rect class="edge" x="62" y="150" width="76" height="22" rx="10"/><rect class="shell" x="8" y="6" width="184" height="150" rx="40"/><rect class="glass" x="24" y="22" width="152" height="112" rx="24"/><rect class="led" x="78" y="141" width="44" height="6" rx="3"/>
+        <g data-for="good"><path class="ink" d="M54 76q12-16 24 0M122 76q12-16 24 0M84 96q16 16 32 0"/><circle class="cheek" cx="52" cy="94" r="8"/><circle class="cheek" cx="148" cy="94" r="8"/></g>
+        <g data-for="watch"><circle class="eye" cx="66" cy="72" r="10"/><circle class="eye" cx="134" cy="72" r="10"/><path class="ink" d="M86 102h28"/></g>
+        <g data-for="bad"><path class="ink" d="M50 68l22-9M150 68l-22-9"/><circle class="eye" cx="66" cy="82" r="8"/><circle class="eye" cx="134" cy="82" r="8"/><path class="ink" d="M84 110q16-13 32 0"/><path d="M108 104l34 14" stroke="#f4ecdc" stroke-width="8" stroke-linecap="round"/><path d="M108 104l12 5" stroke="#ff7a68" stroke-width="4" stroke-linecap="round"/></g>
+        <g data-for="silent"><path class="ink" d="M54 80q12 10 24 0M122 80q12 10 24 0M94 104h12"/><path class="ink" style="stroke-width:4;opacity:.8" d="M146 34h13l-13 15h13"/></g>
+      </g></svg>
+      <div><h1 id="how"></h1><p id="why"></p><p id="facts" class="dim small"></p></div>
+    </header>
+    <div id="stopped" class="alert" hidden><h3>The repair loop stands still</h3><p id="stop-why"></p><p class="dim small">That is a brake, and it worked. Ask Claude to look at it with you, and then, in Terminal: <code>robot trial go on</code></p></div>
+
+    <section aria-labelledby="h-parts"><h2 id="h-parts">Part by part</h2><p class="dim small">Every part is only as good as its weakest number. Tap one to see them all.</p><div class="parts" id="parts"></div></section>
+
+    <section aria-labelledby="h-time"><h2 id="h-time">Over time</h2>
+      <div class="bar"><fieldset class="seg" id="range"><legend class="gone">How far back</legend></fieldset><div class="keys dim small" id="keys"></div></div>
+      <div class="charts" id="charts"></div>
+      <details class="table"><summary>The same as a table</summary><div class="scroll"><table id="table"></table></div></details>
+    </section>
+
+    <section aria-labelledby="h-tried"><h2 id="h-tried">What was tried to make him better</h2><p class="dim small">Every change is a trial for one number. If it does not get better, or if anything else gets worse, it is taken back by itself.</p>
+      <div id="tries"></div><div class="budget dim small" id="budget"></div><ul class="visits dim small" id="visits"></ul>
+    </section>
+    <footer><p>Boop reports once a minute. Only numbers and the names of parts are kept, on this Mac, and never what somebody said. <span id="when"></span></p></footer>
+  </main>
+</div>
+<div id="tip" role="status" hidden></div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id), NS = "http://www.w3.org/2000/svg";
+const make = (tag, props = {}, ...inside) => { const e = Object.assign(document.createElement(tag), props); e.append(...inside); return e; };
+const draw = (tag, props = {}, text) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(props)) e.setAttribute(k, v); if (text !== undefined) e.textContent = text; return e; };
+const icon = (path, size = 24) => { const s = draw("svg", { viewBox: `0 0 ${size} ${size}`, "aria-hidden": "true" }); s.append(...[].concat(path).map(p => typeof p === "string" ? draw("path", { d: p }) : p)); return s; };
+const ICONS = { alive: "M3 12h4l2-6 4 12 2.500-6H21", memory: ["M7 7h10v10H7z", "M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"], pictures: ["M3 6h18v12H3z", "M10 9.500l5 2.500-5 2.500z"],
+  touch: "M9 12V5.500a1.500 1.500 0 013 0V11l5.500 1.200a2 2 0 011.500 2.200L18.500 18a4 4 0 01-4 3H12a4 4 0 01-3.400-1.900L5.500 14a1.500 1.500 0 012.500-1.600z", line: "M3 9.500a13 13 0 0118 0M6 13a9 9 0 0112 0M9 16.300a4.500 4.500 0 016 0M12 19.500v.01", brain: ["M4 5h16v11H4z", "M2 20h20"] };
+const LEVELS = { good: ["Good", "M9 0a9 9 0 100 18A9 9 0 009 0zm4.300 6.700l-5 5.600a1 1 0 01-1.500 0L4.600 9.700l1.500-1.400 1.500 1.600 4.200-4.600z"], watch: ["Keep an eye on it", "M7.700.9L.3 14.600A1.500 1.500 0 001.600 17h14.800a1.500 1.500 0 001.300-2.400L10.300.9a1.500 1.500 0 00-2.600 0zM8 5.500h2v5.500H8zm0 7h2v2H8z"],
+  bad: ["Needs care", "M5.300 0h7.400L18 5.300v7.400L12.700 18H5.300L0 12.700V5.300zM8 4v6.500h2V4zm0 8v2h2v-2z"], unknown: ["No numbers yet", "M9 0a9 9 0 100 18A9 9 0 009 0zM8 13h2v2H8zm2-1.500H8c0-3 2.700-3 2.700-4.800 0-1-.7-1.600-1.700-1.600s-1.700.7-1.800 1.700H5.300C5.400 4.600 7 3.300 9 3.300s3.600 1.200 3.600 3.300c0 2.500-2.600 2.700-2.600 4.900z"] };
+const level = name => { const s = make("span", { className: "state" }), i = icon(LEVELS[name][1], 18); i.firstChild.style.fill = "var(--tone)"; s.append(i, LEVELS[name][0]); return s; };
+const RANGES = [[3, "3 hours"], [24, "24 hours"], [168, "7 days"], [720, "30 days"]];
+const MODES = { asleep: "asleep", awake: "awake", talk: "in a talk" };
+const time = (at, more) => new Date(at * 1000).toLocaleString("en-US", { hour: "numeric", minute: "2-digit", ...(more ? { month: "short", day: "numeric" } : {}) });
+const show = (v, unit) => v === null || v === undefined ? "–" : `${(+v.toFixed(Math.abs(v) < 100 ? 1 : 0)).toLocaleString("en-US")}${unit === "%" ? "%" : unit ? " " + unit : ""}`;
+const lasting = s => s < 5400 ? `${Math.max(1, Math.round(s / 60))} min` : s < 172800 ? `${Math.round(s / 3600)} hours` : `${Math.round(s / 86400)} days`;
+let data = null, hours = 24, line = null, ready = false, open = new Set(), timer = 0, tries = 0, at = null;
+
+// ------------------------------------------------------------------ the line to the Mac
+const key = new URLSearchParams(location.hash.slice(1)).get("k") || "";
+const ask = () => { if (ready) line.send(JSON.stringify({ do: "health", hours })); };
+function lost(text) { $("lost").textContent = text; $("lost").hidden = false; }
+function connect() {
+  if (!key) return lost("This page needs its key. Open it on the Mac with: robot health page. Or from the robot's page on your phone.");
+  line = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/live`);
+  line.onopen = () => { line.send(JSON.stringify({ key, role: "health" })); ready = true; ask(); };
+  line.onmessage = e => { const m = JSON.parse(e.data); if (m.type === "note") lost(m.text); if (m.type !== "health") return; tries = 0; $("lost").hidden = true; data = m; paint(); };
+  line.onclose = e => { ready = false; if (e.code === 4401) return lost("That key does not fit any more. Open the page again, on the Mac: robot health page"); lost("No line to the Mac at the moment. I keep trying."); $("charts").classList.add("old"); setTimeout(connect, Math.min(15000, 1000 * 2 ** tries++)); };
+}
+setInterval(() => { if (!document.hidden) ask(); }, 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) ask(); });
+
+// ------------------------------------------------------------------ how he is
+function paint() {
+  const d = data, l = d.last;
+  $("main").hidden = false; $("charts").classList.remove("old"); $("top").dataset.face = d.face; $("how").textContent = d.title; $("why").textContent = d.why; document.title = d.title;
+  $("facts").replaceChildren(...(l ? [`Last report ${time(l.at)}`, `awake since ${lasting(l.up)}`.replace("awake since", "running for"), l.battery === undefined || l.battery === null ? "" : `battery ${l.battery}%${l.plugged ? ", on the cable" : ""}`, MODES[l.mode] ? `now ${MODES[l.mode]}` : "", `program ${l.build}`].filter(Boolean).map(t => make("span", { textContent: t })) : []));
+  $("stopped").hidden = !d.loop.stopped; if (d.loop.stopped) $("stop-why").textContent = `Since ${time(d.loop.stopped.at, true)}: ${d.loop.stopped.why}.`;
+  $("parts").replaceChildren(...d.areas.map(part)); $("when").textContent = `This page is from ${time(d.now)} and asks again every minute.`;
+  charts(); table(); loop();
+}
+function part(a) {
+  const box = make("details", { className: "part", open: open.has(a.name) }), head = make("summary"), worst = a.numbers[0]; box.dataset.level = a.level;
+  const meter = make("div", { className: "meter" }), fill = make("i"); fill.style.width = `${a.points ?? 0}%`; if (a.points !== null) meter.append(fill); meter.setAttribute("role", "img"); meter.setAttribute("aria-label", a.points === null ? "no numbers yet" : `${a.points} of 100 points`);
+  head.append(icon(ICONS[a.name]), make("h3", { textContent: a.title }), level(a.level), meter, make("p", { className: "first", textContent: !worst ? "Nothing measured yet." : a.level === "good" ? `${a.about} All good.` : `${worst.words[0].toUpperCase()}${worst.words.slice(1)}: ${worst.text}, ${worst.good}.` }));
+  const rows = a.numbers.map(n => { const li = make("li"), b = make("b", { textContent: n.text }), row = make("div", {}, make("span", { textContent: n.words[0].toUpperCase() + n.words.slice(1) }), b); li.dataset.level = n.level; li.append(row, make("p", { textContent: `${n.plain} ${n.good[0].toUpperCase()}${n.good.slice(1)}.` })); if (n.level !== "good") li.append(level(n.level)); return li; });
+  if (a.missing.length) rows.push(make("li", {}, make("p", { textContent: `Too few minutes, taps or calls so far for: ${a.missing.join(", ")}.` })));
+  box.append(head, make("ul", {}, ...rows)); box.ontoggle = () => box.open ? open.add(a.name) : open.delete(a.name); return box;
+}
+
+// ------------------------------------------------------------------ over time
+for (const [h, name] of RANGES) { const i = make("input", { type: "radio", name: "range", className: "gone", checked: h === hours }); i.onchange = () => { hours = h; $("charts").classList.add("old"); ask(); }; $("range").append(make("label", {}, i, make("span", { textContent: name }))); }
+const SIGNS = { change: ["A change", "M8 2l6 11H2z", "var(--series)"], back: ["Taken back", "M8 14L2 3h12z", "var(--dim)"], crash: ["A crash", "M4 2l4 4 4-4 2 2-4 4 4 4-2 2-4-4-4 4-2-2 4-4-4-4z", "var(--bad)"] };
+$("keys").append(...Object.values(SIGNS).map(([name, d, color]) => { const s = icon(draw("path", { d, fill: color }), 16); return make("span", {}, s, name); }), (() => { const s = draw("svg", { viewBox: "0 0 16 16", "aria-hidden": "true" }); s.append(draw("path", { d: "M0 8h16", stroke: "var(--dim)", "stroke-width": 1.5, "stroke-dasharray": "5 3" })); return make("span", {}, s, "good from here on"); })());
+function steps(low, high) { const raw = (high - low) / 3, p = 10 ** Math.floor(Math.log10(raw)), s = [1, 2, 2.5, 5, 10].map(x => x * p).find(x => x >= raw), out = []; for (let v = Math.ceil(low / s - 1e-9) * s; v <= high + 1e-9; v += s) out.push(+v.toFixed(6)); return out; }
+function charts() {
+  const c = data.curves; $("charts").replaceChildren(...c.lines.map(l => chart(l, c)));
+}
+function chart(l, c) {
+  const box = make("div", { className: "chart" }), have = l.values.map((v, i) => [c.at[i], v, i]).filter(p => p[1] !== null), last = have.at(-1), now = make("div", { className: "now", textContent: last ? show(last[1], l.unit) : "" });
+  box.append(make("div", {}, make("div", {}, make("h3", { textContent: l.title }), make("p", { className: "dim small", textContent: l.about })), now));
+  if (have.length < 1) { box.append(make("div", { className: "empty", textContent: l.name === "finger" ? "Nobody has touched him in this time." : "Nothing measured in this time." })); return box; }
+  const s = draw("svg", { tabindex: 0, role: "img", "aria-label": `${l.title}: ${show(last[1], l.unit)} at ${time(last[0], hours > 24)}. Lowest ${show(Math.min(...have.map(p => p[1])), l.unit)}, highest ${show(Math.max(...have.map(p => p[1])), l.unit)}. Arrow keys move through time.` }); box.append(s);
+  requestAnimationFrame(() => plot(s, l, c, have)); return box;
+}
+function plot(s, l, c, have) {
+  const W = s.clientWidth, H = 170, left = 42, right = 14, up = 18, down = 20, values = have.map(p => p[1]), top = Math.max(...values, l.good ?? -Infinity), low = Math.min(...values, l.good ?? Infinity);
+  if (!W) return;
+  const below = l.unit === "dBm" ? Math.floor(low / 10) * 10 - 5 : 0, above = l.unit === "%" ? 100 : l.unit === "dBm" ? Math.min(-20, Math.ceil(top / 10) * 10 + 5) : top * 1.12 || 1, X = t => left + (t - c.begin) / (c.end - c.begin) * (W - left - right), Y = v => up + (above - v) / (above - below) * (H - up - down);
+  s.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  for (const v of steps(below, above)) s.append(draw("line", { x1: left, x2: W - right, y1: Y(v), y2: Y(v), stroke: "var(--line)" }), draw("text", { x: left - 7, y: Y(v) + 4, "text-anchor": "end" }, v.toLocaleString("en-US")));
+  const roomy = (c.end - c.begin) / ((W - left - right) / 74), step = [1800, 3600, 7200, 10800, 14400, 21600, 43200, 86400, 172800, 432000, 604800].find(x => x >= roomy) || 604800, day = new Date(c.begin * 1000).setHours(0, 0, 0, 0) / 1000;
+  for (let t = day; t <= c.end; t += step) if (X(t) > left + 14 && X(t) < W - right - 16) s.append(draw("text", { x: X(t), y: H - 4, "text-anchor": "middle" }, new Date(t * 1000).toLocaleString("en-US", step >= 86400 ? { month: "short", day: "numeric" } : t % 3600 ? { hour: "numeric", minute: "2-digit" } : { hour: "numeric" })));
+  if (l.good !== null) { s.append(draw("line", { x1: left, x2: W - right, y1: Y(l.good), y2: Y(l.good), stroke: "var(--dim)", "stroke-width": 1.5, "stroke-dasharray": "6 4" })); }
+  const parts = []; let run = [];
+  for (const [t, v] of have) { if (run.length && t - run.at(-1)[0] > Math.max(c.width * 2.5, 200)) { parts.push(run); run = []; } run.push([t, v]); } parts.push(run);
+  const dots = l.name === "finger";
+  for (const r of parts) if (r.length > 1 && !dots) { const d = r.map(([t, v], i) => `${i ? "L" : "M"}${X(t).toFixed(1)} ${Y(v).toFixed(1)}`).join(""); if (l.unit !== "dBm") s.append(draw("path", { d: `${d}L${X(r.at(-1)[0]).toFixed(1)} ${Y(below)}L${X(r[0][0]).toFixed(1)} ${Y(below)}z`, fill: "var(--series)", opacity: .1 })); s.append(draw("path", { d, fill: "none", stroke: "var(--series)", "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" })); }
+  for (const r of parts) if (dots || r.length < 2 || r === parts.at(-1)) for (const [t, v] of dots ? r : [r.at(-1)]) s.append(draw("circle", { cx: X(t), cy: Y(v), r: 4, fill: "var(--series)", stroke: "var(--card)", "stroke-width": 2, "paint-order": "stroke" }));
+  if (l.good !== null) { const text = `${l.more ? "good from" : "good up to"} ${show(l.good, l.unit)}`, y = Y(l.good), wide = text.length * 6.300, hits = (x, y) => have.filter(p => X(p[0]) > x - 8 && X(p[0]) < x + wide + 8 && Y(p[1]) > y - 16 && Y(p[1]) < y + 6).length + (y < up + 10 || y > H - down - 3 ? 1e6 : 0);
+    const [x, ty] = [[W - right - wide, y - 6], [W - right - wide, y + 15], [left + 6, y - 6], [left + 6, y + 15], [(W - wide) / 2, y - 6], [(W - wide) / 2, y + 15]].map(p => [...p, hits(...p)]).sort((a, b) => a[2] - b[2])[0]; s.append(draw("text", { x, y: ty, stroke: "var(--card)", "stroke-width": 4, "paint-order": "stroke", "stroke-linejoin": "round" }, text)); }
+  for (const m of data.marks) if (m.at > c.begin) { const [, d, color] = SIGNS[m.kind], x = X(m.at); s.append(draw("line", { x1: x, x2: x, y1: up, y2: H - down, stroke: color, opacity: .75 })); const g = draw("g", { transform: `translate(${x - 6} 3) scale(.75)` }); g.append(draw("path", { d, fill: color })); s.append(g); }
+  const cross = draw("g", { visibility: "hidden" }), hair = draw("line", { y1: up, y2: H - down, stroke: "var(--ink)", opacity: .6 }), dot = draw("circle", { r: 5, fill: "var(--series)", stroke: "var(--ink)", "stroke-width": 2 }); cross.append(hair, dot); s.append(cross);
+  s.cross = t => { if (t === null) return cross.setAttribute("visibility", "hidden"); const i = near(t), v = l.values[i], x = X(c.at[i]); hair.setAttribute("x1", x); hair.setAttribute("x2", x); dot.setAttribute("visibility", v === null ? "hidden" : "visible"); if (v !== null) { dot.setAttribute("cx", x); dot.setAttribute("cy", Y(v)); } cross.setAttribute("visibility", "visible"); };
+  s.place = t => { const r = s.getBoundingClientRect(); return [r.left + X(c.at[near(t)]), r.top + up]; };
+  s.onpointermove = e => { const r = s.getBoundingClientRect(); point(c.begin + (e.clientX - r.left - left) / (W - left - right) * (c.end - c.begin), l, s, e.clientX, e.clientY); };
+  s.onpointerleave = s.onblur = () => point(null);
+  s.onfocus = () => { if (s.matches(":focus-visible")) point(c.at.at(-1), l, s); };
+  s.onkeydown = e => { const go = { ArrowLeft: -1, ArrowRight: 1, Home: -1e9, End: 1e9 }[e.key]; if (!go) return; e.preventDefault(); point(c.at[Math.max(0, Math.min(c.at.length - 1, near(at ?? c.end) + go))], l, s); };
+}
+function near(t) { const a = data.curves.at; let low = 0, high = a.length - 1; while (high - low > 1) { const m = (low + high) >> 1; a[m] < t ? low = m : high = m; } return Math.abs(a[low] - t) < Math.abs(a[high] - t) ? low : high; }
+function point(t, l, s, x, y) {
+  at = t; const tip = $("tip"), c = data.curves; for (const o of document.querySelectorAll(".chart svg")) o.cross?.(t);
+  if (t === null) { tip.hidden = true; return; }
+  const i = near(t), nothing = Math.abs(c.at[i] - t) > c.width * 3 + 120;
+  if (nothing) for (const o of document.querySelectorAll(".chart svg")) o.cross?.(null);
+  const rows = nothing ? [make("p", { textContent: "No report from this time." })] : c.lines.map(o => make("div", { className: o.name === l.name ? "on" : "dim" }, make("i"), make("b", { textContent: show(o.values[i], o.unit) }), make("span", { textContent: o.title }))), nearby = nothing ? [] : data.marks.filter(m => Math.abs(m.at - c.at[i]) < c.width * 2.5 + 60);
+  tip.replaceChildren(make("p", { className: "dim", textContent: nothing ? time(t, hours > 24) : `${time(c.at[i], hours > 24)}${MODES[c.mode[i]] ? ", " + MODES[c.mode[i]] : ""}` }), ...rows, ...nearby.map(m => make("p", { textContent: `${m.text} (${time(m.at, hours > 24)})` }))); tip.hidden = false;
+  if (x === undefined) [x, y] = s.place(t); const w = tip.offsetWidth, h = tip.offsetHeight; tip.style.left = `${x + 18 + w > innerWidth ? Math.max(6, x - w - 18) : x + 18}px`; tip.style.top = `${Math.max(6, Math.min(innerHeight - h - 6, y - h / 2))}px`;
+}
+function table() {
+  const c = data.curves, step = Math.max(1, Math.ceil(c.at.length / 48)), head = make("tr", {}, make("th", { textContent: "Time" }), make("th", { textContent: "He was" }), ...c.lines.map(l => make("th", { textContent: l.title + (l.unit ? `, ${l.unit}` : "") })));
+  $("table").replaceChildren(head, ...c.at.map((t, i) => [t, i]).filter(([, i]) => (c.at.length - 1 - i) % step === 0).reverse().map(([t, i]) => make("tr", {}, make("td", { textContent: time(t, true) }), make("td", { textContent: MODES[c.mode[i]] || "" }), ...c.lines.map(l => make("td", { textContent: l.values[i] === null ? "–" : l.values[i].toLocaleString("en-US") })))));
+}
+
+// ------------------------------------------------------------------ what was tried
+function loop() {
+  const d = data, tone = { kept: "good", undone: "unknown", open: "watch", new: "watch", back: "watch" }, signs = { kept: LEVELS.good[1], undone: "M9 0a9 9 0 100 18A9 9 0 009 0zM8.600 4.200v3h5v3.600h-5v3L3.800 9z", open: LEVELS.watch[1], new: LEVELS.watch[1], back: LEVELS.watch[1] };
+  $("tries").replaceChildren(d.tried.length ? make("div", { className: "tries" }, ...d.tried.map(t => { const s = make("span", { className: "state" }), i = icon(signs[t.state], 18); i.firstChild.style.fill = "var(--tone)"; s.append(i, t.word + (t.verdict && t.state !== "open" ? `: ${t.verdict}` : ""));
+    const box = make("div", { className: "try" }, make("h3", { textContent: `${t.kind}, for: ${t.goal}` }), s, make("p", { textContent: t.why })); box.dataset.level = tone[t.state]; if (t.note) box.append(make("p", { className: "note small", textContent: t.note })); box.append(make("p", { className: "dim small", textContent: `${time(t.at, true)}, ${t.what}` })); return box; })) : make("p", { className: "none", textContent: "Nothing yet. The first change shows up here, with its numbers from before and after." }));
+  const dots = (on, of, fail) => { const b = make("span", { className: "dots" + (fail ? " fail" : "") }); b.append(...Array.from({ length: of }, (_, i) => make("i", { className: i < on ? "on" : "" }))); b.setAttribute("aria-hidden", "true"); return b; };
+  $("budget").replaceChildren(make("span", { textContent: "Left for the next 24 hours:" }), ...d.loop.left.map(b => make("span", {}, dots(b.left, b.of), `${b.left} of ${b.of} ${b.kind}`)), make("span", {}, dots(d.loop.failures, d.loop.limit, true), `${d.loop.failures} of ${d.loop.limit} failures until everything stops`));
+  $("visits").replaceChildren(...d.loop.visits.map(v => make("li", { textContent: `${time(v.at, true)}: Claude looked after him. ${v.note[0].toUpperCase()}${v.note.slice(1)}` })));
+}
+let width = innerWidth; addEventListener("resize", () => { if (innerWidth === width) return; width = innerWidth; clearTimeout(timer); timer = setTimeout(() => data && charts(), 120); });
+connect();
+</script>
+</body>
+</html>

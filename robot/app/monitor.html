@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Boop</title>
+<!--
+  The window about Boop that is always open on this Mac. app/monitor.swift opens this file from its own folder, so it can still speak when the brain is off; "robot monitor" starts it.
+  In a browser: /monitor#k=THE-KEY-OF-THE-PHONE-PAGE on the brain's port. All situations at once: node tests/pictures.mjs DIR --states
+
+  THE RULE: a number never makes the headline. The two words, the color and a notification say only what somebody would find who walks over to him, or that it is their turn.
+  Three signals, one meaning each: his eyes say what he does, the two words how he is, the color that it is the owner's turn.
+  All words come from monitor.py, except the ones for a brain that is off and a Mac without Wi-Fi (head() below), because then nobody else is there to say them.
+
+  It gets "now" the moment something changes, and asks for "story" (the lower half) after each of his reports and once a minute. android/README.md, chapter 4.11, lists every field.
+  The measures are the designer's, in points of a window of 480 x 788. Every change of a size, a color or a word was argued about: docs/health.md, "The window on this Mac".
+-->
+<style>
+  :root { --ground: #FFF1DC; --ink: #23284A; --soft: #565A78; --line: #E0C9A6; --chip: #EBD9BB; --good: #F4E3C9; --turn: #C2410C; color-scheme: light; }
+  @media (prefers-color-scheme: dark) { :root { --ground: #15182C; --ink: #FFF1DC; --soft: #B4B6CC; --line: #3A3F61; --chip: #2B3050; --good: #22263F; color-scheme: dark; } }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; overflow: hidden; background: var(--ground); }
+  body { font: 17px/24px -apple-system, system-ui, sans-serif; color: var(--ink); -webkit-user-select: none; user-select: none; cursor: default; }
+  svg { display: block; overflow: visible; }
+  button { border: 0; font: 600 15px -apple-system, system-ui; color: var(--ink); background: var(--chip); cursor: pointer; white-space: nowrap; }
+  button:active { filter: brightness(.94); }
+  button:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  #top, #low { position: absolute; left: 0; width: 480px; transform-origin: 0 0; }
+  #top > *, #low > * { position: absolute; }
+
+  /* the upper half: his eyes, what he does, two words, whose turn it is, why */
+  #top { top: 0; height: 348px; }
+  #back { left: -100vw; top: 0; width: 300vw; height: 348px; border-bottom: 1px solid var(--line); }
+  #eyes { left: 0; top: 0; width: 240px; height: 150px; }
+  #beside { left: 240px; top: 58px; width: 232px; }
+  #beside b { display: block; font: 600 28px/40px ui-rounded, -apple-system, system-ui; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #beside i { display: block; margin-top: -2px; font: 400 15px/18px -apple-system, system-ui; color: var(--soft); }
+  #do { left: 240px; top: 64px; width: 216px; height: 44px; border-radius: 22px; font-size: 17px; }
+  #two { left: 24px; top: 145px; height: 86px; display: flex; align-items: center; gap: 10px; font: 700 72px/86px ui-rounded, -apple-system, system-ui; letter-spacing: -1.6px; white-space: nowrap; }
+  #two svg { width: 44px; height: 44px; margin-top: 2px; }
+  #act { left: 24px; top: 234px; width: 440px; font-weight: 600; font-size: 22px; line-height: 28px; }
+  #why { left: 24px; top: 268px; width: 448px; white-space: pre-line; -webkit-user-select: text; user-select: text; }
+  #heard { left: 24px; top: 322px; font-size: 13px; line-height: 18px; color: var(--soft); }
+  .turn #top { color: #fff; }
+  .turn #back { background: var(--turn); border-color: var(--turn); }
+  .turn #heard, .turn #beside i { color: #fff; }
+  .turn #do { background: #fff; color: var(--turn); }
+  .turn #do:focus-visible { outline-color: #fff; }
+
+  /* the lower half: the day, or his six parts */
+  #low { top: 348px; height: 440px; }
+  h2 { left: 24px; top: 20px; font-size: 17px; font-weight: 600; white-space: nowrap; }
+  #chips { right: 24px; top: 17px; display: flex; gap: 8px; }
+  #chips button, #stretch button, #claude button { height: 30px; border-radius: 15px; padding: 0 14px; }
+  #day { left: 0; top: 56px; width: 100%; height: 60px; }
+  #list { left: 24px; right: 8px; top: 125px; list-style: none; }
+  #list li { display: grid; grid-template-columns: 24px 84px 1fr; min-height: 30px; line-height: 30px; }
+  #list svg { width: 14px; height: 14px; margin-top: 8px; }
+  #list span { color: var(--soft); }
+  #list .calm { display: block; }
+  #claude { left: 24px; right: 24px; border-top: 1px solid var(--line); padding-top: 16px; }
+  #claude b { font-weight: 600; }
+  #claude p { margin-top: 2px; font-size: 15px; color: var(--soft); white-space: pre-line; }
+  #claude button { position: absolute; right: 0; top: 13px; }
+  #parts { left: 16px; top: 64px; display: grid; grid-template-columns: repeat(3, 148px); gap: 8px 2px; }
+  #parts button { position: relative; width: 148px; height: 52px; background: none; border-radius: 14px; text-align: left; }
+  #parts button[aria-pressed=true] { box-shadow: inset 0 0 0 1.5px var(--ink); }
+  #parts button > * { position: absolute; }
+  #parts svg { left: 8px; top: 16px; width: 20px; height: 20px; }
+  #parts b { left: 36px; top: 8px; font: 600 15px/19px -apple-system, system-ui; }
+  #parts i { left: 36px; top: 28px; font: 400 13px/18px -apple-system, system-ui; color: var(--soft); }
+  #curve { left: 0; top: 190px; width: 100%; }
+  #stretch { left: 24px; display: flex; gap: 8px; }
+  #stretch button[aria-pressed=true] { background: var(--ink); color: var(--ground); }
+  text { fill: var(--soft); font-size: 13px; }
+  text.a { fill: var(--ink); font-size: 15px; font-weight: 600; }
+  text.b { fill: var(--ink); font-size: 20px; font-weight: 600; }
+
+  .narrow #top, .narrow #low { width: 100vw; }
+  .narrow #eyes { transform: translate(-2px, 14px) scale(.75); transform-origin: 0 0; }
+  .narrow #beside { left: 176px; top: 57px; width: auto; right: 4px; }
+  .narrow #beside b { font-size: 22px; line-height: 30px; }
+  .narrow #beside i { font-size: 13px; margin-top: -1px; }
+  .narrow #do { left: 176px; top: 60px; width: 168px; height: 40px; border-radius: 20px; font-size: 15px; }
+  .narrow #two { left: 16px; top: 127px; height: 62px; gap: 8px; font-size: 52px; line-height: 62px; letter-spacing: -1.2px; }
+  .narrow #two svg { width: 32px; height: 32px; }
+  .narrow #act { left: 16px; top: 196px; width: auto; right: 8px; font-size: 18px; line-height: 24px; }
+  .narrow #why { left: 16px; top: 226px; width: auto; right: 8px; font-size: 15px; line-height: 22px; }
+  .narrow #heard { left: 16px; top: 318px; }
+  .narrow h2, .narrow #list, .narrow #stretch { left: 16px; }
+  .narrow #list li { grid-template-columns: 22px 72px 1fr; font-size: 15px; }
+  .narrow #chips { right: 16px; }
+  .narrow #claude { left: 16px; right: 16px; }
+  .narrow #parts { left: 8px; grid-template-columns: repeat(2, 168px); }
+  .narrow #curve { top: 250px; }
+  @media (max-width: 379px) { .narrow #why { font-size: 14.5px; } }
+
+  @keyframes blink { 50% { transform: scaleY(.08); } }
+  @keyframes come { from { opacity: .25; } }
+  .blink .eye { animation: blink .24s ease-in-out; transform-box: fill-box; transform-origin: 50% 50%; }
+  .come { animation: come .2s; }
+  @media (prefers-reduced-motion: reduce) { .blink .eye, .come { animation: none; } }
+</style>
+</head>
+<body>
+<section id="top">
+  <div id="back"></div>
+  <svg id="eyes" viewBox="0 0 240 150" aria-hidden="true"></svg>
+  <div id="beside"><b></b><i></i></div>
+  <button id="do" hidden></button>
+  <h1 id="two" aria-live="polite"></h1>
+  <p id="act"></p>
+  <p id="why"></p>
+  <p id="heard"></p>
+</section>
+<section id="low" hidden>
+  <h2></h2>
+  <div id="chips"></div>
+  <svg id="day" role="img"></svg>
+  <ul id="list"></ul>
+  <div id="claude"><b></b><p></p><button id="leave" hidden></button></div>
+  <div id="parts"></div>
+  <svg id="curve" role="img"></svg>
+  <div id="stretch"></div>
+</section>
+<script>
+"use strict";
+const $ = q => document.querySelector(q);
+const app = m => window.webkit && webkit.messageHandlers.monitor && webkit.messageHandlers.monitor.postMessage(m);
+const given = window.boop || { key: new URLSearchParams(location.hash.slice(1)).get("k") || "", port: location.port };
+const tell = (e, text) => { if (e.textContent !== text) e.textContent = text; };
+/* A drawing is a list: ["circle", {r: 5}, ["title", {}, "text"]]. Words in it can only become words, never HTML. The page touches the screen only when the list has changed. */
+const HTML = new Set("b i li span div button".split(" "));
+const grow = x => {
+  if (!Array.isArray(x)) return document.createTextNode(x);
+  const [name, set = {}, ...inside] = x, e = HTML.has(name) ? document.createElement(name) : document.createElementNS("http://www.w3.org/2000/svg", name);
+  for (const k in set) if (set[k] !== null && set[k] !== undefined) e.setAttribute(k, set[k]);
+  return e.append(...inside.filter(y => y !== null).map(grow)), e;
+};
+const draw = (e, list) => { const key = JSON.stringify(list); if (e.was !== key) e.was = key, e.replaceChildren(...list.filter(Boolean).map(grow)); };
+const time = at => new Date(at * 1000).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+const day = at => new Date(at * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+const when = at => new Date(at * 1000).toDateString() === new Date().toDateString() ? time(at) : day(at);
+const MINUTE = 60000;
+
+/* ---------------------------------------------------------------- the line to the brain */
+let line = null, ready = false, now = null, story = null;
+let began = Date.now(), woke = false, heard = false;                                 // when this page, or this Mac, began; and whether he has answered since then
+let lost = Date.now(), starting = 0, copied = 0, whatAt = 0, tick = Date.now(), asked = 0, called = given.called || "";
+try { story = given.story ? JSON.parse(given.story) : null; } catch (e) { }           // the app keeps his last day, so a brain that is off does not take it away
+if (story) lost = story.now * 1000;                                                  // the last time that anybody heard from the brain
+const send = m => { if (ready) line.send(JSON.stringify(m)); };
+const ask = () => { asked = Date.now(), send({ do: "watch", stretch: opened ? stretch : "day", part: opened && chosen || undefined }); };
+
+function call() {
+  const it = line = new WebSocket("ws://" + (location.protocol === "file:" ? "127.0.0.1:" + given.port : location.host) + "/live");
+  it.onopen = () => it.send(JSON.stringify({ key: given.key, role: "health" }));
+  it.onmessage = e => {
+    if (it !== line) return;
+    const m = JSON.parse(e.data);
+    if (m.type === "now") {
+      if (!ready) ready = true, starting = 0, ask();
+      if (!now || m.what !== now.what) whatAt = Date.now();
+      if (now && m.report !== now.report) blink(), setTimeout(ask, 1500);               // his report is in the notebook a moment later
+      now = m;
+    } else if (m.type === "story") {
+      story = m;
+      if (m.stretch === "day") app({ keep: e.data });
+    } else return;
+    paint();
+  };
+  it.onclose = () => { if (it !== line) return; if (ready) lost = Date.now(); ready = false, paint(), setTimeout(() => it === line && call(), 2000); };
+}
+
+/* ---------------------------------------------------------------- how he is: the words of the brain, and the ones for when it can't speak */
+function head() {
+  const t = Date.now(), fresh = t - began < 2 * MINUTE, away = t - Math.max(lost, began), stopped = "The program on this Mac " + (now || story ? "stopped " + (when(lost / 1000) === time(lost / 1000) ? "at " : "on ") + when(lost / 1000) : "is not running") + ".";
+  const none = more => Object.assign({ act: "Nothing for you to do.", why: "", eyes: "empty", beside: ["No news", ""] }, more);
+  const moment = none({ two: "One moment", why: woke ? "This Mac just woke up and is asking him." : "Asking him how he is." });
+  if (!navigator.onLine) return none({ two: "Unknown", act: "Connect this Mac first.", why: "This Mac has no Wi-Fi, so nobody knows how he is." });
+  if (ready && now.head) {
+    if (now.head.eyes !== "empty") heard = true;
+    return !heard && fresh && (now.head.two === "Offline" || now.head.two === "Unknown") ? moment : now.head;
+  }
+  const off = none({ two: "Brain off", sign: "Brain off", act: "Just wait.", why: stopped + "\nWithout it he can't answer.", beside: ["No news", now || story ? "since " + when(lost / 1000) : ""] });
+  if (starting) return t - starting < MINUTE ? Object.assign(off, { turn: true, act: "Click Start.", button: { text: "Starting" } })
+    : Object.assign(off, { turn: true, act: "Tell Claude: start Boop's brain.", why: stopped + "\nThe Start button did not bring it back.", button: { press: "copy", text: "Copy for Claude" } });
+  if (!now && fresh) return moment;
+  if (away < 20000) return now && now.head || moment;                                  // a restart takes a few seconds
+  if (away < MINUTE) return off;
+  return Object.assign(off, { turn: true, act: "Click Start.", button: { press: "start", text: "Start" }, call: away > 5 * MINUTE ? { title: "Brain off", text: "Click Start. " + stopped } : null });
+}
+const facts = h => h.two === "Brain off" ? "Boop's brain on this Mac stopped at " + time(lost / 1000) + " on " + day(lost / 1000) + ", and the Start button did not bring it back. Please start it and find out why it stopped."
+  : "Boop keeps crashing: " + h.why.split("\n")[0] + " Please find out why and fix it. Start with: robot health crash";
+
+/* ---------------------------------------------------------------- drawings */
+const INK = "var(--ink)", GROUND = "var(--ground)", SOFT = "var(--soft)";
+const stroke = (d, color, width, more) => ["path", { d, fill: "none", stroke: color, "stroke-width": width, "stroke-linecap": "round", "stroke-linejoin": "round", ...more }];
+const TRI = (fill, ink, mark) => [["path", { d: "M10 2.4 18.6 17.4H1.4Z", fill, stroke: ink, "stroke-width": 1.8, "stroke-linejoin": "round" }], stroke("M10 7.6V12", mark, 2.1), ["circle", { cx: 10, cy: 14.7, r: 1.25, fill: mark }]];
+const ROUND = more => ["circle", { cx: 10, cy: 10, r: 8.6, fill: "none", stroke: INK, "stroke-width": 1.8, ...more }];
+const LEVEL = { good: [ROUND(), stroke("M6 10.3 9 13.2 14.2 7.4", INK, 2)], watch: TRI("none", INK, INK), bad: TRI(INK, INK, GROUND), unknown: [ROUND({ "stroke-dasharray": "3 2.4" })] };
+const SIGN = {
+  crash: [["path", { d: "M-2.9-7H2.9L7-2.9V2.9L2.9 7H-2.9L-7 2.9V-2.9Z", fill: INK }], stroke("M-2.3-2.3 2.3 2.3M2.3-2.3-2.3 2.3", GROUND, 1.8)],
+  undone: [["circle", { r: 6.2, fill: "none", stroke: INK, "stroke-width": 1.6 }], stroke("M0-3.4V3.2M-2.8.6 0 3.4 2.8.6", INK, 1.6)],
+  new: [["circle", { r: 7, fill: INK }], stroke("M0 3.6V-3.4M-3-.6 0-3.6 3-.6", GROUND, 1.7)],
+  ring: [["circle", { r: 5, fill: "none", stroke: INK, "stroke-width": 2 }]], dot: [["circle", { r: 3, fill: INK }]]
+};
+const WEIGHT = Object.keys(SIGN);                                                     // when there is no room for all, the last of these goes first
+function eyes(h, step) {
+  const ink = h.turn ? "#fff" : INK, light = h.turn ? "var(--turn)" : GROUND, how = h.eyes, flat = stroke("M107 140H133", ink, 6);
+  if (how === "empty") return [68, 172].map(x => ["ellipse", { cx: x, cy: 88, rx: 25, ry: 35, fill: "none", stroke: ink, "stroke-width": 4, "stroke-dasharray": "9 7" }]);
+  if (how === "asleep") return [stroke("M42 90Q68 114 94 90M146 90Q172 114 198 90", ink, 6), flat];
+  const k = how === "listening" ? 1.1 : 1, dots = how === "thinking" ? [3, -22, -10, -6] : [9 * k, -15 * k, -9 * k, 14 * k];
+  return [...[68, 172].map(x => ["g", { class: "eye" }, ["ellipse", { cx: x, cy: 88, rx: 26 * k, ry: 36 * k, fill: ink }], ["circle", { cx: x + dots[0], cy: 88 + dots[1], r: 8 * k, fill: light }], ["circle", { cx: x + dots[2], cy: 88 + dots[3], r: 4 * k, fill: light }]]),
+    how === "listening" && stroke("M30 66Q22 88 30 110M210 66Q218 88 210 110", ink, 4),
+    how === "speaking" ? ["rect", { x: 104, y: 140 - [9, 5, 7][step], width: 32, height: [18, 10, 14][step], rx: [9, 5, 7][step], fill: ink }] : h.smile ? stroke("M104 135Q120 147 136 135", ink, 6) : flat];
+}
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+function again(e, name) { if (still || document.hidden) return; e.classList.remove(name), void e.getBoundingClientRect(), e.classList.add(name); }
+const blink = () => again($("#eyes"), "blink");
+
+/* ---------------------------------------------------------------- the upper half, the menu bar, the calls */
+let sign = "", how = "", step = 0;
+function upper(h) {
+  const listens = h.eyes === "listening", secs = Math.floor((Date.now() - whatAt) / 1000);
+  document.body.classList.toggle("turn", !!h.turn);
+  draw($("#eyes"), eyes(h, step));
+  if (how !== h.eyes) how = h.eyes, again($("#eyes"), "come"), again($("#beside"), "come");
+  draw($("#two"), [h.turn && ["svg", { viewBox: "0 0 20 20", "aria-hidden": "true" }, ...TRI("#fff", "#fff", "var(--turn)")], ["span", {}, h.two]]);
+  tell($("#act"), h.act), tell($("#why"), h.why || "");
+  const last = now ? Math.max(now.report || 0, now.did ? now.did.at : 0) : 0;
+  tell($("#heard"), last ? "Heard from him " + (when(last) === day(last) ? "on " : "at ") + when(last) : "");
+  const b = $("#do");
+  b.hidden = !h.button, $("#beside").hidden = !!h.button;
+  if (h.button) tell(b, Date.now() - copied < 3000 ? "Copied" : h.button.text), b.disabled = !h.button.press;
+  tell($("#beside b"), h.beside[0] + (listens && secs > 0 ? " " + Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0") : h.eyes === "thinking" ? ".".repeat(secs % 4) : ""));
+  tell($("#beside i"), h.beside[1] || "");
+  const word = h.sign || (listens && secs > 120 ? "Listening" : ""), next = JSON.stringify([h.eyes, word, h.two, h.act]);
+  if (next !== sign) sign = next, app({ sign: h.eyes, word, tip: "Boop: " + h.two + ". " + h.act });
+  const cause = h.call ? h.call.title : "", hour = new Date().getHours();
+  if (!cause && called) called = "", app({ over: true });
+  if (cause && cause !== called && hour >= 9 && hour < 22) called = cause, app({ call: "Boop: " + cause, cause, text: h.call.text });
+}
+$("#do").onclick = () => {
+  const h = head(), what = h.button && h.button.press;
+  if (what === "start") starting = Date.now(), app({ start: true });
+  else if (what === "copy") copied = Date.now(), window.webkit ? app({ copy: facts(h) }) : navigator.clipboard.writeText(facts(h));
+  else if (what === "off") send({ do: "off" });
+  paint();
+};
+
+/* ---------------------------------------------------------------- the lower half */
+let opened = 0, chosen = "", stretch = "day", at = null, W = 480, M = 24, H = 788, narrow = false;       // at: where the pointer is on the curve
+const X = (t, s) => M + (W - 2 * M) * Math.max(0, Math.min(1, (t - s.begin) / Math.max(60, s.end - s.begin)));
+function marks(s, y) {                                                               // full hours, or days: at most five with the two ends, none closer than 40 to the next
+  const span = s.end - s.begin, steps = [1, 2, 3, 6, 12, 24, 48, 120, 240].map(h => h * 3600), out = [[W - M, "now", "end", 52]], from = new Date(s.begin * 1000), first = s.whole ? null : when(s.begin);
+  if (first) out.push([M, first, "start", 80]);
+  const zero = new Date(from.getFullYear(), from.getMonth(), from.getDate()) / 1000, wide = steps.find(x => span / x < 4.5) || steps[8];
+  for (let t = zero; t < s.end; t += wide) {
+    const x = X(t, s), text = wide < 86400 ? new Date(t * 1000).toLocaleTimeString("en-US", { hour: "numeric" }) : day(t);
+    if (t > s.begin && x > M + 16 && !out.some(o => Math.abs(o[0] - x) < (o[3] || 44))) out.push([x, text, "middle", 0]);
+  }
+  return out.flatMap(([x, text, how]) => [["path", { d: `M${Math.max(M + .5, Math.min(x, W - M - .5))} ${y}v4`, stroke: SOFT }], ["text", { x, y: y + 18, "text-anchor": how }, text]]);
+}
+function lower(h) {
+  const low = $("#low"), wide = document.body.classList.contains("wide");
+  low.hidden = !story || H < 480;
+  if (low.hidden) return;
+  const end = ready ? story.now : Date.now() / 1000, dark = h.eyes === "empty", six = opened && H >= 540;
+  const events = ready ? story.events : story.events.concat({ at: lost / 1000, kind: "ring", text: "His brain is off." }), lines = ready ? story.line : story.line.concat([[lost / 1000, end, "up"]]);
+  const s = { begin: story.days >= 1 ? end - 86400 : story.first, end, whole: story.days >= 1 };
+  const bad = story.parts.filter(p => p.level === "bad" || p.level === "watch").length, blank = story.parts.filter(p => p.level === "unknown").length;
+  tell($("#low h2"), six ? "His six parts" : story.title);
+  draw($("#chips"), H < 540 ? [] : six ? [["button", { "data-press": "numbers" }, "All numbers"], ["button", { "data-press": "back" }, "Back"]]
+    : [["button", { "data-press": "parts" }, dark || blank === 6 ? "6 parts unknown right now" : bad ? bad + (narrow ? " of 6 could be better" : " of 6 parts could be better") : blank ? blank + (blank > 1 ? " parts" : " part") + " unknown right now" : "All 6 parts are good"]]);
+  const work = !six && H >= 670, rows = Math.max(0, Math.min(5, Math.floor((H - (H >= 670 ? 610 : 494)) / 30)));
+  const extra = narrow ? 60 : 0;                                                      // the six parts need one more row there
+  for (const [q, show] of [["#day", !six], ["#list", !six && H >= 524], ["#claude", work], ["#parts", six], ["#curve", six && H >= 600 + extra], ["#stretch", six && H >= 718 + extra && story.days >= 1]]) $(q).toggleAttribute("hidden", !show);
+  if (six) return parts(h, end, dark);
+
+  /* the day as one line: flat, he could do his job. Raised, he could not. A gap: nobody knows, or we wanted it */
+  const flat = [];
+  let from = M;
+  for (const [a, b] of lines.filter(x => x[2] === "gap" && x[1] > s.begin)) { const x = X(a, s), y = Math.max(X(b, s), x + 4); if (x > from) flat.push(["rect", { x: from, y: 30, width: x - from, height: 4 }]); from = Math.max(from, y); }
+  if (from < W - M) flat.push(["rect", { x: from, y: 30, width: W - M - from, height: 4 }]);
+  const up = lines.filter(x => x[2] === "up" && x[1] > s.begin).map(([a, b]) => { const x = Math.min(X(a, s), W - M - 3); return ["rect", { x, y: 18, width: Math.max(3, X(b, s) - x), height: 16 }]; });
+  const heavy = (a, b) => WEIGHT.indexOf(a.kind) - WEIGHT.indexOf(b.kind) || b.at - a.at, seen = events.filter(e => e.at >= s.begin - 60), placed = [];
+  for (const e of [...seen].sort(heavy)) { const x = Math.max(M + 7, Math.min(W - M - 7, X(e.at, s))); if (!placed.some(p => Math.abs(p[0] - x) < 15)) placed.push([x, e.kind]); }
+  draw($("#day"), [["g", { fill: SOFT }, ...flat], ["g", { fill: INK }, ...up], ...placed.map(([x, kind]) => ["g", { transform: `translate(${x} 8)` }, ...SIGN[kind]]), ...marks(s, 36)]);
+  $("#day").setAttribute("aria-label", story.title);
+
+  /* what happened, the newest first. When there is no room for all, crashes stay and dots go */
+  const table = n => {
+    const some = seen.length <= n ? [...seen] : [...seen].sort(heavy).slice(0, Math.max(0, n - 1)), more = seen.length - some.length;
+    const rows = some.sort((a, b) => b.at - a.at).map(e => ["li", {}, ["svg", { viewBox: "-7 -7 14 14", "aria-hidden": "true" }, ...SIGN[e.kind]], ["span", {}, time(e.at)], ["div", {}, e.text]]);
+    return !seen.length ? [["li", { class: "calm" }, "A quiet day, nothing happened."]] : more && n ? [...rows, ["li", {}, ["i"], ["i"], ["div", {}, `and ${more} more`]]] : rows;
+  }, key = JSON.stringify([table(rows), rows, W]);
+  if ($("#list").key !== key) for (let n = rows; $("#list").key = key, draw($("#list"), table(n)), n > 1 && $("#list").offsetHeight > rows * 30 + 4; n--);       // a long line takes the place of two
+
+  const c = story.claude, b = $("#leave");
+  $("#claude").style.top = (H - 132 - 348) + "px";
+  tell($("#claude b"), narrow && c.button ? c.title.split(".")[0] : c.title), tell($("#claude p"), c.lines.join("\n")), b.hidden = !c.button || !ready;
+  if (c.button) tell(b, c.button.text), b.dataset.press = c.button.press;
+}
+
+/* ---------------------------------------------------------------- behind the button: his six parts */
+const LOOKS = {                                                                       // how the value of a curve is written
+  hours: v => v < 2 ? Math.round(v * 60) + " minutes" : Math.round(v) + " hours", wifi: v => v >= -55 ? "strong" : v >= -67 ? "medium" : v > -82 ? "weak" : "very weak",
+  kB: v => Math.round(v) + " kB", seconds: v => (v < .095 ? v.toFixed(2) : v < 1 ? v.toFixed(2) : v.toFixed(1)) + " seconds", "": v => String(Math.round(v))
+};
+function parts(h, end, dark) {
+  draw($("#parts"), story.parts.map(p => ["button", { "data-part": p.name, "aria-pressed": p.name === (chosen || story.chosen) }, ["svg", { viewBox: "0 0 20 20", "aria-hidden": "true" }, ...LEVEL[dark ? "unknown" : p.level]], ["b", {}, p.title], ["i", {}, dark ? "unknown" : p.word]]));
+  draw($("#stretch"), [["day", "Day", 0], ["week", "Week", 1], ["month", "Month", 7]].filter(x => story.days >= x[2]).map(x => ["button", { "data-stretch": x[0], "aria-pressed": x[0] === stretch }, x[1]]));
+  const c = story.curve, room = H - (narrow ? 60 : 0), below = story.days >= 1 && room >= 718, tall = room < 666 ? 0 : Math.max(40, room - (room < 718 ? 626 : 678)), y0 = 56, y1 = y0 + tall;
+  $("#stretch").style.top = (H - 50 - 348) + "px";
+  if (!c || chosen && c.name !== chosen) return ready ? 0 : draw($("#curve"), []);       // the new curve is on its way: a few milliseconds
+  const s = { begin: story.begin, end, whole: story.days >= 1 }, last = c.points[c.points.length - 1], look = LOOKS[c.unit] || LOOKS[""];
+  let near = null;
+  if (at !== null && c.points.length) near = c.points.reduce((a, b) => Math.abs(X(b[0], s) - at) < Math.abs(X(a[0], s) - at) ? b : a);
+  const show = near || last, value = near ? near[1] : c.value, end_ = { x: W - M, "text-anchor": "end" };
+  const words = [["text", { class: "a", x: M, y: 22 }, c.title], ["text", { x: M, y: 41 }, near ? "at " + (stretch === "day" ? time(near[0]) : day(near[0]) + ", " + time(near[0])) : c.about],
+    ["text", { class: "b", y: 24, ...end_ }, value === null || value === undefined ? "" : look(value)], ["text", { y: 41, ...end_ }, c.wish]];
+  if (!tall) return draw($("#curve"), words);
+  const [lo, hi] = c.scale || [0, Math.max(1, ...c.points.map(v => v[1])) * 1.08], Y = v => y1 - tall * Math.max(0, Math.min(1, (v - lo) / (hi - lo))), edge = c.limit === null || c.limit === undefined ? null : Y(c.limit);
+  const wide = W - 2 * M, bar = Math.max(2, wide * c.width / Math.max(60, end - s.begin) - 2), n = v => v.toFixed(1), dot = (x, v, r, edge) => ["circle", { cx: n(x), cy: n(Y(v)), r, fill: INK, stroke: GROUND, "stroke-width": edge }];
+  let d = "", was = 0;
+  for (const [t, v] of c.points) d += (was && t - was < 2.6 * c.width ? "L" : "M") + n(X(t, s)) + " " + n(Y(v)), was = t;
+  const curve = !last ? [["text", { x: W / 2, y: y0 + tall / 2 + 4, "text-anchor": "middle" }, "Nothing measured yet"]]
+    : c.how === "bars" ? c.points.filter(x => x[1]).map(([t, v]) => ["path", { d: `M${n(X(t, s) - bar / 2)} ${y1}V${n(Y(v) + 3)}q0-3 3-3h${n(Math.max(0, bar - 6))}q3 0 3 3V${y1}Z`, fill: INK }])
+    : c.how === "dots" ? c.points.map(([t, v]) => dot(X(t, s), v, near && near[0] === t ? 6 : 4, 1.5)) : [stroke(d, INK, 2), dot(Math.min(W - M - 6, X(show[0], s)), show[1], 6, 2)];
+  $("#curve").setAttribute("height", y1 + 24);
+  draw($("#curve"), [...words, edge !== null && ["rect", { x: M, y: c.more ? y0 : edge, width: wide, height: c.more ? edge - y0 : y1 - edge, fill: "var(--good)" }], edge !== null && ["path", { d: `M${M} ${edge}H${W - M}`, stroke: SOFT }],
+    ["path", { d: `M${M} ${y1}H${W - M}`, stroke: "var(--line)" }], ...story.events.filter(e => (e.kind === "new" || e.kind === "undone") && e.at > s.begin).map(e => ["path", { d: `M${X(e.at, s)} ${y0}V${y1}`, stroke: SOFT, opacity: .45 }]),
+    near && ["path", { d: `M${X(near[0], s)} ${y0}V${y1}`, stroke: SOFT }], ...curve, ...marks(s, y1), ["rect", { x: 0, y: y0, width: W, height: tall, fill: "transparent" }]]);
+  $("#curve").setAttribute("aria-label", c.title + ": " + (c.value === null ? "nothing measured yet" : look(c.value)) + ". " + c.wish);
+}
+function back() { opened = 0, chosen = "", stretch = "day", at = null, ask(), paint(); }
+$("#low").onclick = e => {
+  const b = e.target.closest("button"), d = b && b.dataset;
+  if (!d) return;
+  if (opened || d.press === "parts") opened = Date.now();
+  if (d.press === "back") return back();
+  if (d.press === "parts") chosen = "", ask();
+  else if (d.press === "numbers") window.webkit ? app({ numbers: true }) : open("/health" + location.hash);
+  else if (d.press === "leave") send({ do: "leave" }), setTimeout(ask, 600);
+  if (d.part) chosen = d.part, ask();
+  if (d.stretch) stretch = d.stretch, ask();
+  paint();
+};
+$("#curve").onmousemove = e => { const r = $("#curve").getBoundingClientRect(); at = (e.clientX - r.left) * W / r.width, opened = Date.now(), paint(); };
+$("#curve").onmouseleave = () => { at = null, paint(); };
+
+/* ---------------------------------------------------------------- the size of the window */
+function size() {
+  const w = innerWidth, h = innerHeight, top = $("#top").style, low = $("#low").style;
+  narrow = w < 480;
+  const wide = w >= 1200 && h >= 522, k = narrow ? 1 : wide ? Math.max(1, Math.min(w / 1200, h / 522)) : Math.max(1, Math.min(w / 480, h / 788));
+  document.body.classList.toggle("narrow", narrow), document.body.classList.toggle("wide", wide);
+  W = narrow ? w : 480, M = narrow ? 16 : 24, H = wide ? 788 : h / k;
+  const left = wide ? (w - 1200 * k) / 2 : narrow ? 0 : (w - 480 * k) / 2, over = wide ? Math.max(0, (h - 522 * k) / 2) : 0;
+  top.transform = narrow ? "" : `translate(${left}px, ${over}px) scale(${wide ? k * 1.5 : k})`;
+  low.transform = narrow ? "" : `translate(${wide ? left + 720 * k : left}px, ${wide ? (h - 440 * k) / 2 - 348 : 348 * (k - 1)}px) scale(${k})`;
+  const back = $("#back").style;                                                      // two columns: the color fills the left side
+  back.width = wide ? (left + 720 * k) / (1.5 * k) + "px" : "", back.left = wide ? -left / (1.5 * k) + "px" : "", back.top = wide ? -over / (1.5 * k) + "px" : "", back.height = wide ? h / (1.5 * k) + "px" : "";
+  back.borderBottomWidth = wide || H < 349 ? "0" : "";
+  $("#day").setAttribute("viewBox", `0 0 ${W} 60`), $("#curve").setAttribute("width", W);
+}
+
+/* ---------------------------------------------------------------- every second */
+function paint() {
+  if (opened && Date.now() - opened > 3 * MINUTE) return back();                      // the six parts close by themselves
+  const h = head();
+  size(), upper(h), lower(h);
+}
+window.alive = () => Date.now() - tick < 5000;                                       // the app asks twice a minute, and loads this page again when the answer is no
+window.wake = () => { began = Date.now(), lost = ready ? began : lost, woke = true, heard = ready = false; const old = line; line = null, old && old.close(), call(), paint(); };       // this Mac has slept: the old line only looks alive
+setInterval(() => { tick = Date.now(); if (tick - asked > MINUTE) ask(); paint(); }, 1000);
+setInterval(() => { if (how === "speaking" && !document.hidden && !still) step = (step + 1) % 3, draw($("#eyes"), eyes(head(), step)); }, 333);
+addEventListener("resize", paint), addEventListener("online", paint), addEventListener("offline", paint);
+document.addEventListener("keydown", e => { if (e.key === "Escape" && opened) back(); });
+call(), paint();
+</script>
+</body>
+</html>

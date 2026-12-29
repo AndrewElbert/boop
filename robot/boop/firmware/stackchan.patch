@@ -1,0 +1,811 @@
+--- a/main/CMakeLists.txt
++++ b/main/CMakeLists.txt
+@@ -332,6 +332,9 @@
+                         mooncake
+                         mooncake_log
+                         smooth_ui_toolkit
++                        boop          # Boop's screens and the line to the Mac
++                        safe_start    # the way back to M5Stack's original
++                        esp_hal_usb   # what the Mac says through the cable
+                     )
+ 
+ target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_23)
+--- a/main/apps/app_launcher/app_launcher.cpp
++++ b/main/apps/app_launcher/app_launcher.cpp
+@@ -107,6 +107,13 @@
+     const uint32_t SCREENSAVER_TIMEOUT_MS = 30000;
+ 
+     uint32_t idle_time = lv_display_get_inactive_time(NULL);
++    // Nobody is here any more, so Boop comes back: it hears its name and rings the alarms, the menu does not
++    const int boop = hal_toggles::registered_app_ids[static_cast<size_t>(hal_toggles::App::AiAgent)];
++    if (idle_time >= 5 * 60 * 1000 && boop >= 0) {
++        _screensaver.reset();
++        openApp(boop);
++        return;
++    }
+     if (idle_time >= SCREENSAVER_TIMEOUT_MS) {
+         if (!_screensaver) {
+             _screensaver = std::make_unique<view::Screensaver>();
+--- a/main/apps/common/reminder/reminder.cpp
++++ b/main/apps/common/reminder/reminder.cpp
+@@ -58,7 +58,7 @@
+         uint32_t now = GetHAL().millis();
+ 
+         for (auto it = _reminders.begin(); it != _reminders.end();) {
+-            if (now >= it->triggerAt) {
++            if (int32_t(now - it->triggerAt) >= 0) {  // the clock begins again at 0 every 49 days
+                 onReminderTriggered.emit(it->id, it->message);
+                 if (it->repeat) {
+                     it->triggerAt = now + it->duration;
+--- a/main/hal/board/hal_bridge.cc
++++ b/main/hal/board/hal_bridge.cc
+@@ -5,6 +5,8 @@
+  */
+ #include "hal_bridge.h"
+ #include "stackchan_display.h"
++#include "hal/boop/boop_display.h"
++#include "hal/boop/boop_robot.h"
+ #include <esp_log.h>
+ #include <esp_err.h>
+ #include <nvs.h>
+@@ -52,6 +54,7 @@
+ 
+ void set_touch_point(int num, int x, int y)
+ {
++    boop_robot::finger(num, x, y);
+     std::lock_guard<std::mutex> lock(_mutex);
+     _data.touchPoint.num = num;
+     _data.touchPoint.x   = x;
+@@ -79,7 +82,7 @@
+ /* -------------------------------------------------------------------------- */
+ /*                                   Display                                  */
+ /* -------------------------------------------------------------------------- */
+-#define DISPLAY_TYPE StackChanAvatarDisplay
++#define DISPLAY_TYPE BoopDisplay
+ 
+ lv_disp_t* display_get_lvgl_display()
+ {
+--- a/main/hal/board/hal_bridge.h
++++ b/main/hal/board/hal_bridge.h
+@@ -50,6 +50,7 @@
+ void start_xiaozhi_app();
+ bool is_xiaozhi_ready();
+ bool is_xiaozhi_idle();
++void standby(bool idle);
+ XiaozhiConfig_t get_xiaozhi_config();
+ void set_xiaozhi_config(const XiaozhiConfig_t& config);
+ 
+--- a/main/hal/board/stackchan.cc
++++ b/main/hal/board/stackchan.cc
+@@ -1,3 +1,5 @@
++#include "hal/boop/boop_robot.h"
++#include "hal/boop/boop_display.h"
+ #include "wifi_board.h"
+ #include "cores3_audio_codec.h"
+ #include "display/lcd_display.h"
+@@ -72,6 +74,8 @@
+ }  // namespace
+ 
+ class Pmic : public Axp2101 {
++    int lamp_step_ = -1;
++
+ public:
+     /**
+      * @brief axp2101 charge currnet voltage parameters.
+@@ -120,6 +124,10 @@
+ 
+     void SetBrightness(uint8_t brightness)
+     {
++        // While the lamp changes, this comes 200 times a second, but the chip knows only 9 steps
++        const int step = brightness == 0 ? 0 : 20 + (brightness > 100 ? 100 : brightness) * 8 / 100;
++        if (step == lamp_step_) return;
++        lamp_step_ = step;
+         if (brightness == 0) {
+             // DLDO1 off
+             uint8_t val = ReadReg(0x90);
+@@ -465,7 +473,7 @@
+         });
+         power_save_timer_->OnExitSleepMode([this]() {
+             GetDisplay()->SetPowerSaveMode(false);
+-            GetBacklight()->RestoreBrightness();
++            if (!boop_robot::on()) GetBacklight()->RestoreBrightness();
+         });
+         power_save_timer_->OnShutdownRequest([this]() { pmic_->PowerOff(); });
+         RefreshPowerState();
+@@ -550,6 +558,10 @@
+                 [](void* arg) {
+                     M5StackCoreS3Board* board = (M5StackCoreS3Board*)arg;
+                     board->PollTouchpad();
++                    // A list gets a picture every 30 ms. With a look at the glass every 20 ms it would follow the finger by 6 dots, then by 12, then by 6
++                    static int every = 20;
++                    if (const int ms = board->ft6336_->GetTouchPoint().num > 0 ? 10 : 20; ms != every) every = ms, esp_timer_restart(board->touchpad_timer_, ms * 1000);
++                    if (boop_robot::needed()) board->power_save_timer_->WakeUp();
+                     board->PollPowerSaveState();
+                 },
+             .arg                   = this,
+@@ -625,8 +637,8 @@
+ 
+         // display_ = new StackChanLcdDisplay(panel_io, panel, DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_OFFSET_X,
+         //                                    DISPLAY_OFFSET_Y, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY);
+-        display_ = new StackChanAvatarDisplay(panel_io, panel, DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_OFFSET_X,
+-                                              DISPLAY_OFFSET_Y, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY);
++        display_ = new BoopDisplay(panel_io, panel, DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_OFFSET_X, DISPLAY_OFFSET_Y,
++                                   DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY);
+     }
+ 
+     void InitializeCamera()
+--- a/main/hal/board/stackchan_display.cc
++++ b/main/hal/board/stackchan_display.cc
+@@ -85,8 +85,8 @@
+     std::string theme_name = settings.GetString("theme", "light");
+     current_theme_         = LvglThemeManager::GetInstance().GetTheme(theme_name);
+ 
+-    // Draw white screen
+-    std::vector<uint16_t> buffer(width_, 0xFFFF);
++    // Draw black screen
++    std::vector<uint16_t> buffer(width_, 0x0000);
+     for (int y = 0; y < height_; y++) {
+         esp_lcd_panel_draw_bitmap(panel_, 0, y, width_, y + 1, buffer.data());
+     }
+@@ -120,7 +120,8 @@
+     ESP_LOGI(TAG, "Initialize LVGL port");
+     lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
+     // port_cfg.task_priority   = 20;
+-    port_cfg.task_priority = 3;
++    port_cfg.task_priority = 1;      // the wake word and the voice live on the same core, and they always go first
++    port_cfg.task_stack    = 10240;  // Boop's screens need about 7 kB
+ #if CONFIG_SOC_CPU_CORES_NUM > 1
+     port_cfg.task_affinity = 1;
+ #endif
+@@ -131,8 +132,8 @@
+         .io_handle      = panel_io_,
+         .panel_handle   = panel_,
+         .control_handle = nullptr,
+-        .buffer_size    = static_cast<uint32_t>(width_ * 20),
+-        .double_buffer  = false,
++        .buffer_size    = static_cast<uint32_t>(width_ * 10),      // two strips of 10 rows instead of one of 20:
++        .double_buffer  = true,                                    // the next one is painted while the last one is on its way to the display
+         .trans_size     = 0,
+         .hres           = static_cast<uint32_t>(width_),
+         .vres           = static_cast<uint32_t>(height_),
+@@ -476,6 +477,11 @@
+ {
+     return _is_xiaozhi_idle;
+ }
++void hal_bridge::standby(bool idle)
++{
++    _is_xiaozhi_idle = idle;
++    if (idle) _is_xiaozhi_ready = true;
++}
+ 
+ void StackChanAvatarDisplay::SetStatus(const char* status)
+ {
+--- a/main/hal/board/stackchan_display.h
++++ b/main/hal/board/stackchan_display.h
+@@ -11,7 +11,7 @@
+ #include <memory>
+ 
+ class StackChanAvatarDisplay : public LvglDisplay {
+-private:
++protected:  // BoopDisplay needs them
+     esp_lcd_panel_io_handle_t panel_io_ = nullptr;
+     esp_lcd_panel_handle_t panel_       = nullptr;
+     int speaking_modifier_id_           = -1;
+--- a/main/hal/hal.cpp
++++ b/main/hal/hal.cpp
+@@ -4,6 +4,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ #include "hal.h"
++#include <safe_start.h>
+ #include <memory>
+ #include <mooncake_log.h>
+ #include <nvs_flash.h>
+@@ -48,7 +49,7 @@
+ #include <freertos/FreeRTOS.h>
+ #include <freertos/task.h>
+ #include <system_info.h>
+-#include <esp_ota_ops.h>
++#include "boop/guard.h"
+ #include <esp_system.h>
+ #include <esp_timer.h>
+ #include <esp_mac.h>
+@@ -84,40 +85,13 @@
+ 
+ void Hal::reboot()
+ {
++    safe_fine();
+     esp_restart();
+ }
+ 
+-static void _confirm_ota_image_if_stable()
+-{
+-    constexpr uint32_t ota_confirm_delay_ms = 20000;
+-    static bool ota_confirm_checked         = false;
+-    if (ota_confirm_checked || GetHAL().millis() < ota_confirm_delay_ms) {
+-        return;
+-    }
+-    ota_confirm_checked = true;
+-
+-    const esp_partition_t* running = esp_ota_get_running_partition();
+-    if (running == nullptr) {
+-        mclog::tagError(_tag, "failed to get running partition for ota confirmation");
+-        return;
+-    }
+-
+-    esp_ota_img_states_t ota_state;
+-    if (esp_ota_get_state_partition(running, &ota_state) != ESP_OK) {
+-        mclog::tagError(_tag, "failed to get ota state for partition: {}", running->label);
+-        return;
+-    }
+-
+-    mclog::tagInfo(_tag, "ota confirm check: partition={}, state={}", running->label, static_cast<int>(ota_state));
+-    if (ota_state == ESP_OTA_IMG_PENDING_VERIFY) {
+-        mclog::tagInfo(_tag, "ota image is stable, marking current app valid");
+-        esp_ota_mark_app_valid_cancel_rollback();
+-    }
+-}
+-
+ void Hal::updateHeapStatusLog()
+ {
+-    _confirm_ota_image_if_stable();
++    boop_robot::guard::update(esp_timer_get_time());  // says when this version may stay
+ 
+     static uint32_t last_log_tick = 0;
+     if (millis() - last_log_tick < 10000) {
+@@ -131,6 +105,7 @@
+ /*                                   Xiaozhi                                  */
+ /* -------------------------------------------------------------------------- */
+ #include "board/hal_bridge.h"
++#include "boop/boop_robot.h"
+ #include <stackchan/stackchan.h>
+ #include <apps/common/common.h>
+ #include <assets/assets.h>
+@@ -144,35 +119,9 @@
+ 
+ static void _stackchan_update_task(void* param)
+ {
+-    bool is_setup_done = false;
+-
+     while (1) {
+         vTaskDelay(pdMS_TO_TICKS(20));
+-
+-        tools::update_reminders();
+-
+-        LvglLockGuard lock;
+-
+-        if (!hal_bridge::is_xiaozhi_idle()) {
+-            vTaskDelay(pdMS_TO_TICKS(100));
+-        }
+-
+-        GetStackChan().update();
+-
+-        if (!hal_bridge::is_xiaozhi_ready()) {
+-            continue;
+-        }
+-
+-        if (!is_setup_done) {
+-            // Setup when xiaozhi ready
+-            GetHAL().startSntp();
+-            view::create_home_indicator([]() { GetHAL().requestWarmReboot(0); }, 0x81DBBD, 0x134233);
+-            view::create_status_bar(0x81DBBD, 0x134233);
+-            is_setup_done = true;
+-        }
+-
+-        view::update_home_indicator();
+-        view::update_status_bar();
++        boop_robot::update();
+     }
+ }
+ 
+@@ -188,16 +137,11 @@
+     tools::on_reminder_triggered().clear();
+     tools::on_reminder_triggered().connect([](int id, std::string_view msg) {
+         mclog::tagInfo(_tag, "reminder triggered: id: {}, msg: {}", id, msg);
+-        {
+-            LvglLockGuard lock;
+-            auto& avatar = GetStackChan().avatar();
+-            avatar.addDecorator(std::make_unique<view::ReminderView>(lv_screen_active(), msg));
+-        }
+-        hal_bridge::app_play_sound(OGG_NEW_NOTIFICATION);
++        boop_robot::remind(std::string(msg).c_str());
+     });
+ 
+     // Start stackchan update task
+-    xTaskCreatePinnedToCore(_stackchan_update_task, "stackchan", 4096, NULL, 3, NULL, 1);
++    xTaskCreatePinnedToCore(_stackchan_update_task, "stackchan", 5120, NULL, 3, NULL, 1);
+ 
+     hal_bridge::start_xiaozhi_app();
+ }
+@@ -335,6 +279,7 @@
+     }
+ 
+     delay(100);
++    safe_fine();  // somebody wanted this restart: it does not count as one of many (components/safe_start)
+     esp_restart();
+ }
+ 
+--- a/main/hal/hal.h
++++ b/main/hal/hal.h
+@@ -152,19 +152,19 @@
+         _label_logo->setTextFont(&lv_font_montserrat_24);
+         _label_logo->setTextColor(lv_color_hex(0xFFFFFF));
+         _label_logo->align(LV_ALIGN_CENTER, 0, -14);
+-        _label_logo->setText("STACKCHAN");
++        _label_logo->setText("Boop");
+ 
+         _label_msg = std::make_unique<uitk::lvgl_cpp::Label>(_panel->get());
+         _label_msg->setTextFont(&lv_font_montserrat_16);
+         _label_msg->setTextColor(lv_color_hex(0xBFBFBF));
+         _label_msg->align(LV_ALIGN_CENTER, 0, 14);
+-        _label_msg->setText("Starting up ...");
++        _label_msg->setText("Waking up ...");
+ 
+         _label_version = std::make_unique<uitk::lvgl_cpp::Label>(_panel->get());
+         _label_version->setTextFont(&lv_font_montserrat_14);
+         _label_version->setTextColor(lv_color_hex(0x8B8B8B));
+         _label_version->align(LV_ALIGN_BOTTOM_RIGHT, -7, -6);
+-        _label_version->setText("V" FIRMWARE_VERSION);
++        _label_version->setText("");
+     }
+ 
+ private:
+--- a/main/hal/hal_app_center.cpp
++++ b/main/hal/hal_app_center.cpp
+@@ -121,6 +121,9 @@
+ 
+ void Hal::launchApp(std::string_view url, std::function<void(int)> onProgress)
+ {
++    mclog::tagWarn(_tag, "no: an app would write over M5Stack's original software, and that is Boop's way back");
++    if (true) return;
++
+     mclog::tagInfo(_tag, "launching app from url: {}", url);
+     _on_progress = onProgress;
+     start_ota_update(url.data(), ota_callback);
+--- a/main/hal/hal_app_setup.cpp
++++ b/main/hal/hal_app_setup.cpp
+@@ -33,6 +33,7 @@
+     const bool requested = settings.GetInt("app_setup", 0) != 0;
+     if (requested) {
+         settings.SetInt("app_setup", 0);
++        settings.SetInt("app_index", -1);  // afterwards Boop comes, and not the menu
+     }
+     return requested;
+ }
+--- a/main/hal/hal_mcp.cpp
++++ b/main/hal/hal_mcp.cpp
+@@ -4,6 +4,7 @@
+  * SPDX-License-Identifier: MIT
+  */
+ #include "hal.h"
++#include "boop/boop_robot.h"
+ #include <mooncake_log.h>
+ #include <mcp_server.h>
+ #include <stackchan/stackchan.h>
+@@ -28,7 +29,7 @@
+     mcp_server.AddTool("self.robot.get_head_angles",
+                        "Returns current yaw/pitch in degrees. Neutral position is {yaw:0, pitch:0}.",
+                        std::vector<Property>{}, [this](const PropertyList& properties) -> ReturnValue {
+-                           LvglLockGuard lock;  // StackChan motion update is under the lvgl lock
++                           boop_robot::BodyLock lock;  // the motors have their own lock, so nobody waits for a picture
+ 
+                            auto& motion      = GetStackChan().motion();
+                            int current_yaw   = motion.yawServo().getCurrentAngle() / 10;
+@@ -56,8 +57,9 @@
+ 
+                            mclog::tagInfo(_tag, "motion set_angles: yaw: {}, pitch: {}, speed: {}", yaw, pitch, speed);
+ 
+-                           LvglLockGuard lock;
++                           boop_robot::BodyLock lock;
+ 
++                           boop_robot::looked();
+                            auto& motion = GetStackChan().motion();
+                            if (pitch != -9999) {
+                                motion.pitchServo().moveWithSpeed(pitch * 10, speed);
+@@ -84,8 +86,9 @@
+ 
+             mclog::tagInfo(_tag, "set_led_color: r={}, g={}, b={}", r, g, b);
+ 
+-            LvglLockGuard lock;
++            boop_robot::BodyLock lock;
+ 
++            boop_robot::colored();
+             GetStackChan().leftNeonLight().setColor(r, g, b);
+             GetStackChan().rightNeonLight().setColor(r, g, b);
+ 
+@@ -112,6 +115,7 @@
+                            mclog::tagInfo(_tag, "create_reminder: duration={}s, message={}, repeat={}",
+                                           duration_seconds, message, repeat);
+ 
++                           boop_robot::BodyLock lock;
+                            int id = tools::create_reminder(duration_seconds * 1000, message, repeat);
+ 
+                            return id;
+@@ -121,6 +125,7 @@
+     mcp_server.AddTool("self.robot.get_reminders", "Get list of active reminders.", std::vector<Property>{},
+                        [this](const PropertyList& properties) -> ReturnValue {
+                            mclog::tagInfo(_tag, "get_reminders");
++                           boop_robot::BodyLock lock;
+                            auto reminders          = tools::get_active_reminders();
+                            std::string result_json = "[";
+                            for (size_t i = 0; i < reminders.size(); ++i) {
+@@ -143,6 +148,7 @@
+                        [this](const PropertyList& properties) -> ReturnValue {
+                            int id = properties["id"].value<int>();
+                            mclog::tagInfo(_tag, "stop_reminder: id={}", id);
++                           boop_robot::BodyLock lock;
+                            tools::stop_reminder(id);
+                            return true;
+                        });
+--- a/main/hal/hal_ota.cpp
++++ b/main/hal/hal_ota.cpp
+@@ -13,6 +13,10 @@
+ 
+ bool Hal::updateFirmware(std::function<void(std::string_view)> onLog)
+ {
++    mclog::tagWarn(_tag, "Boop's program only comes from the Mac");
++    onLog("This is Boop's own version.\nUpdates come from the Mac.");
++    if (true) return false;
++
+     onLog("Checking firmware updates...");
+ 
+     Ota ota;
+--- a/main/hal/hal_toggles.h
++++ b/main/hal/hal_toggles.h
+@@ -45,7 +45,10 @@
+ inline bool is_app_enabled(int app_id, const ToggleStates& states)
+ {
+     for (size_t i = 0; i < TOGGLE_COUNT; ++i) {
+-        if (app_id >= 0 && registered_app_ids[i] == app_id) return states[i];
++        // The app center would write over M5Stack's original software, and that is Boop's way back. AVATAR needs a secret
++        // that only M5Stack's own build has: it would call its server for ever
++        const bool works = i != static_cast<size_t>(App::AppCenter) && i != static_cast<size_t>(App::Avatar);
++        if (app_id >= 0 && registered_app_ids[i] == app_id) return works && states[i];
+     }
+     // SETUP and other apps are never hidden by these preferences.
+     return true;
+--- a/main/main.cpp
++++ b/main/main.cpp
+@@ -10,6 +10,7 @@
+ #include <apps/apps.h>
+ #include <hal/hal.h>
+ #include <hal/hal_toggles.h>
++#include <hal/boop/boop_robot.h>
+ 
+ using namespace mooncake;
+ using namespace smooth_ui_toolkit;
+@@ -20,6 +21,8 @@
+     mclog::set_level(mclog::level_info);
+     mclog::set_time_format(mclog::time_format_unix_milliseconds);
+ 
++    boop_robot::start();
++
+     // HAL init
+     GetHAL().init();
+ 
+@@ -27,7 +30,8 @@
+     ui_hal::on_delay([](uint32_t ms) { GetHAL().delay(ms); });
+     ui_hal::on_get_tick([]() { return GetHAL().millis(); });
+ 
+-    const bool skip_mooncake = GetHAL().getXiaozhiConfig().startAiAgentOnBoot && GetHAL().getWarmRebootTarget() < 0;
++    // Boop is there at once. The menu comes when somebody asks for it (the card "how I am")
++    const bool skip_mooncake = GetHAL().getWarmRebootTarget() < 0;
+ 
+     if (!skip_mooncake) {
+         // Install apps
+--- a/main/stackchan/utils/random.h
++++ b/main/stackchan/utils/random.h
+@@ -19,7 +19,7 @@
+ public:
+     static Random& getInstance()
+     {
+-        static Random instance;
++        static Random& instance = *new Random;  // 2.5 kB: too much for the small memory inside the chip
+         return instance;
+     }
+ 
+--- a/components/smooth_ui_toolkit/src/tools/random/random.hpp
++++ b/components/smooth_ui_toolkit/src/tools/random/random.hpp
+@@ -25,7 +25,7 @@
+ public:
+     static Random& getInstance()
+     {
+-        static Random instance;
++        static Random& instance = *new Random;  // 2.5 kB: too much for the small memory inside the chip
+         return instance;
+     }
+ 
+--- a/xiaozhi-esp32/main/application.cc
++++ b/xiaozhi-esp32/main/application.cc
+@@ -1,5 +1,6 @@
+ #include "application.h"
+ #include <hal/hal.h>
++#include <hal/boop/boop_robot.h>
+ #include "assets.h"
+ #include "assets/lang_config.h"
+ #include "audio_codec.h"
+@@ -274,6 +275,12 @@
+ 
+         if (bits & MAIN_EVENT_CLOCK_TICK) {
+             clock_ticks_++;
++            // A talk whose line is gone, or that has heard nothing from the cloud for two minutes, is over
++            if (auto state = GetDeviceState();
++                (state == kDeviceStateSpeaking || state == kDeviceStateListening) && protocol_ &&
++                !protocol_->IsAudioChannelOpened()) {
++                protocol_->CloseAudioChannel();
++            }
+             auto display = Board::GetInstance().GetDisplay();
+             display->UpdateStatusBar();
+ 
+@@ -476,7 +483,8 @@
+                 alert_message_length >= static_cast<int>(sizeof(buffer))) {
+                 snprintf(buffer, sizeof(buffer), "%s", err.Message());
+             }
+-            Alert(Lang::Strings::ERROR, buffer, "cloud_off", Lang::Sounds::OGG_EXCLAMATION);
++            // Only the first time with a sound: after a power cut at night nobody wants to hear ten of them
++            Alert(Lang::Strings::ERROR, buffer, "cloud_off", retry_count == 1 ? Lang::Sounds::OGG_EXCLAMATION : std::string_view());
+ 
+             ESP_LOGW(TAG, "Check new version failed, retry in %d seconds (%d/%d)", retry_delay,
+                      retry_count, MAX_RETRY);
+@@ -486,7 +494,7 @@
+                     break;
+                 }
+             }
+-            retry_delay *= 2;  // Double the retry delay
++            retry_delay = std::min(retry_delay * 2, 60);
+             continue;
+         }
+         retry_count = 0;
+@@ -499,9 +507,12 @@
+             // If upgrade failed, continue to normal operation
+         }
+ 
+-        // No new version, mark the current version as valid
+-        ota_->MarkCurrentVersionValid();
++        // Boop's guard says when this version may stay (hal/boop/guard.cc)
++        // Pairing works only with M5Stack's own program, so a restart into the setup page would never end
+         if (ota_->RequiresAppBinding()) {
++            if (boop_robot::stranger()) {
++                break;
++            }
+             GetHAL().requestAppSetup();
+         }
+         if (!ota_->HasActivationChallenge()) {
+@@ -512,6 +523,9 @@
+         display->SetStatus(Lang::Strings::ACTIVATION);
+         // Keep automatic device authentication bounded; manual binding uses the App.
+         if (++challenge_rounds > 3) {
++            if (boop_robot::stranger()) {
++                break;
++            }
+             GetHAL().requestAppSetup();
+         }
+ 
+@@ -575,6 +589,7 @@
+     });
+ 
+     protocol_->OnAudioChannelOpened([this, codec, &board]() {
++        last_error_message_.clear();  // or the face goes on listening after every later talk
+         board.SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
+         if (protocol_->server_sample_rate() != codec->output_sample_rate()) {
+             ESP_LOGW(TAG,
+@@ -815,7 +830,11 @@
+         }
+         SetListeningMode(mode);
+     } else if (state == kDeviceStateSpeaking) {
+-        AbortSpeaking(kAbortReasonNone);
++        if (aborted_) {
++            protocol_->CloseAudioChannel();  // the cloud was asked before, and it talks on or has forgotten us
++        } else {
++            AbortSpeaking(kAbortReasonNone);
++        }
+     } else if (state == kDeviceStateListening) {
+         protocol_->CloseAudioChannel();
+     }
+@@ -899,6 +918,7 @@
+ 
+ void Application::HandleWakeWordDetectedEvent() {
+     if (!protocol_) {
++        audio_service_.EnableWakeWordDetection(true);  // it switched itself off
+         return;
+     }
+ 
+@@ -1213,6 +1233,8 @@
+ }
+ 
+ bool Application::UpgradeFirmware(const std::string& url, const std::string& version) {
++    ESP_LOGW(TAG, "Boop's program only comes from the Mac");
++    return false;
+     auto& board = Board::GetInstance();
+     auto display = board.GetDisplay();
+ 
+--- a/xiaozhi-esp32/main/assets.cc
++++ b/xiaozhi-esp32/main/assets.cc
+@@ -488,7 +488,8 @@
+ 
+ bool Assets::Download(std::string url,
+                       std::function<void(int progress, size_t speed)> progress_callback) {
+-    ESP_LOGI(TAG, "Downloading new version of assets from %s", url.c_str());
++    ESP_LOGW(TAG, "Boop's files only come from the Mac");
++    return false;
+ 
+     auto network = Board::GetInstance().GetNetwork();
+     auto http = network->CreateHttp(0);
+--- a/xiaozhi-esp32/main/audio/audio_codec.cc
++++ b/xiaozhi-esp32/main/audio/audio_codec.cc
+@@ -1,3 +1,4 @@
++#include "hal/boop/boop_robot.h"
+ #include "audio_codec.h"
+ #include "board.h"
+ #include "settings.h"
+@@ -40,6 +41,7 @@
+ void AudioCodec::SetOutputVolume(int volume) {
+     output_volume_ = volume;
+     ESP_LOGI(TAG, "Set output volume to %d", output_volume_);
++    boop_robot::chosen("volume", volume);
+     
+     Settings settings("audio", true);
+     settings.SetInt("output_volume", output_volume_);
+--- a/xiaozhi-esp32/main/audio/audio_service.cc
++++ b/xiaozhi-esp32/main/audio/audio_service.cc
+@@ -1,3 +1,4 @@
++#include "hal/boop/boop_robot.h"
+ #include "audio_service.h"
+ #include <esp_log.h>
+ #ifdef CONFIG_STACKCHAN_AI_AUDIO_METRICS
+@@ -328,6 +329,7 @@
+             int samples = 160;  // 10ms
+             std::vector<int16_t> data;
+             if (ReadAudioData(data, 16000, samples)) {
++                boop_robot::room(data.data(), static_cast<int>(data.size()), codec_->input_channels());
+                 audio_engine_->Feed(std::move(data));
+                 continue;
+             }
+@@ -383,6 +385,7 @@
+             callbacks_.on_playback_progress(task.playback_id, task.media_position_ms);
+         }
+ 
++        boop_robot::voice(task.pcm.data(), static_cast<int>(task.pcm.size()), codec_->output_sample_rate());
+         codec_->OutputData(task.pcm);
+ 
+         /* Update the last output time */
+--- a/xiaozhi-esp32/main/boards/common/backlight.cc
++++ b/xiaozhi-esp32/main/boards/common/backlight.cc
+@@ -1,3 +1,4 @@
++#include "hal/boop/boop_robot.h"
+ #include "backlight.h"
+ #include "settings.h"
+ 
+@@ -47,6 +48,9 @@
+     if (brightness > 100) {
+         brightness = 100;
+     }
++    if (permanent) {
++        boop_robot::chosen("light", brightness);
++    }
+ 
+     if (brightness_ == brightness) {
+         return;
+--- a/xiaozhi-esp32/main/boards/common/i2c_device.cc
++++ b/xiaozhi-esp32/main/boards/common/i2c_device.cc
+@@ -1,11 +1,26 @@
+ #include "i2c_device.h"
+ 
+ #include <esp_log.h>
++#include <freertos/FreeRTOS.h>
++#include <freertos/task.h>
+ #include <stdlib.h>
+ #include <string.h>
+ 
+ #define TAG "I2cDevice"
+ 
++// Touch screen, power chip, lights, camera and clock share this wire with the hum of the motors. One message that gets
++// lost is no reason to crash; only four in a row are
++template <typename F>
++static void Insist(F message) {
++    esp_err_t err = message();
++    for (int i = 0; err != ESP_OK && i < 3; i++) {
++        ESP_LOGW(TAG, "once more, after: %s", esp_err_to_name(err));
++        vTaskDelay(pdMS_TO_TICKS(10));
++        err = message();
++    }
++    ESP_ERROR_CHECK(err);
++}
++
+ I2cDevice::I2cDevice(i2c_master_bus_handle_t i2c_bus, uint8_t addr)
+     : i2c_bus_(i2c_bus), device_address_(addr) {
+     i2c_device_config_t i2c_device_cfg = {
+@@ -24,7 +39,7 @@
+ 
+ void I2cDevice::WriteReg(uint8_t reg, uint8_t value) {
+     uint8_t buffer[2] = {reg, value};
+-    ESP_ERROR_CHECK(i2c_master_transmit(i2c_device_, buffer, 2, 100));
++    Insist([&] { return i2c_master_transmit(i2c_device_, buffer, 2, 100); });
+ }
+ 
+ void I2cDevice::WriteRegs(uint8_t reg, const uint8_t* buffer, size_t length) {
+@@ -34,18 +49,18 @@
+     }
+     tx[0] = reg;
+     memcpy(tx + 1, buffer, length);
+-    ESP_ERROR_CHECK(i2c_master_transmit(i2c_device_, tx, length + 1, 100));
++    Insist([&] { return i2c_master_transmit(i2c_device_, tx, length + 1, 100); });
+     free(tx);
+ }
+ 
+ uint8_t I2cDevice::ReadReg(uint8_t reg) {
+     uint8_t buffer[1];
+-    ESP_ERROR_CHECK(i2c_master_transmit_receive(i2c_device_, &reg, 1, buffer, 1, 100));
++    Insist([&] { return i2c_master_transmit_receive(i2c_device_, &reg, 1, buffer, 1, 100); });
+     return buffer[0];
+ }
+ 
+ void I2cDevice::ReadRegs(uint8_t reg, uint8_t* buffer, size_t length) {
+-    ESP_ERROR_CHECK(i2c_master_transmit_receive(i2c_device_, &reg, 1, buffer, length, 100));
++    Insist([&] { return i2c_master_transmit_receive(i2c_device_, &reg, 1, buffer, length, 100); });
+ }
+ 
+ esp_err_t I2cDevice::ResetBus(const char* reason) {
+--- a/xiaozhi-esp32/main/boards/common/wifi_board.cc
++++ b/xiaozhi-esp32/main/boards/common/wifi_board.cc
+@@ -1,3 +1,4 @@
++#include "hal/boop/boop_robot.h"
+ #include "wifi_board.h"
+ 
+ #include "display.h"
+@@ -58,6 +59,7 @@
+     config.language = Lang::CODE;
+     config.show_ota_config = true;
+     config.show_sleep_config = true;
++    config.station_scan_max_interval_seconds = 60;  // was 300: after a power cut the router needs longer than Boop
+ 
+     // Set a DHCP hostname so the router shows a friendly name instead of "espressif".
+     // Uses the same "<prefix>-<last 2 MAC bytes>" scheme as the config AP SSID.
+@@ -161,6 +163,12 @@
+ 
+ void WifiBoard::OnWifiConnectTimeout(void* arg) {
+     auto* board = static_cast<WifiBoard*>(arg);
++    if (boop_robot::on()) {
++        // The router may only be asleep, so it goes on looking. The way to the setup is on the screen
++        ESP_LOGW(TAG, "No known WiFi yet, still looking");
++        boop_robot::news("");
++        return;
++    }
+     ESP_LOGW(TAG, "WiFi connection timeout, entering config mode");
+ 
+     WifiManager::GetInstance().StopStation();
+--- a/xiaozhi-esp32/main/ota.cc
++++ b/xiaozhi-esp32/main/ota.cc
+@@ -202,10 +202,8 @@
+             struct timeval tv;
+             double ts = timestamp->valuedouble;
+             
+-            // 如果有时区偏移，计算本地时间
+-            if (cJSON_IsNumber(timezone_offset)) {
+-                ts += (timezone_offset->valueint * 60 * 1000); // 转换分钟为毫秒
+-            }
++            // The clock of the chip always runs in UTC, so the time zone does not belong in here
++            (void)timezone_offset;
+             
+             tv.tv_sec = (time_t)(ts / 1000);  // 转换毫秒为秒
+             tv.tv_usec = (suseconds_t)((long long)ts % 1000) * 1000;  // 剩余的毫秒转换为微秒
+@@ -271,6 +269,8 @@
+ }
+ 
+ bool Ota::Upgrade(const std::string& firmware_url, std::function<void(int progress, size_t speed)> callback) {
++    ESP_LOGW(TAG, "Boop's program only comes from the Mac");
++    return false;
+     ESP_LOGI(TAG, "Upgrading firmware from %s", firmware_url.c_str());
+     esp_ota_handle_t update_handle = 0;
+     auto update_partition = esp_ota_get_next_update_partition(NULL);
+--- a/xiaozhi-esp32/main/ota.h
++++ b/xiaozhi-esp32/main/ota.h
+@@ -18,7 +18,7 @@
+     NetworkResult<> CheckVersion();
+     esp_err_t Activate();
+     bool HasActivationChallenge() { return has_activation_challenge_; }
+-    bool HasNewVersion() { return has_new_version_; }
++    bool HasNewVersion() { return false; }  // Boop's program only comes from the Mac
+     bool HasMqttConfig() { return has_mqtt_config_; }
+     bool HasWebsocketConfig() { return has_websocket_config_; }
+     bool RequiresAppBinding() { return requires_app_binding_; }

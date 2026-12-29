@@ -1,0 +1,168 @@
+#!/bin/bash
+# robot - one command for the robot's brain on this Mac.
+#
+#   robot start       start the brain (macOS may ask once about Bluetooth: click Allow)
+#   robot stop        stop it
+#   robot restart     stop and start (robot restart --no-stage: without Bluetooth, so macOS asks nothing)
+#   robot again       stop and start the way it runs now: after a change of the brain's own files
+#   robot status      is everything connected?
+#   robot pulse       how Boop's own program feels from the inside: pictures, memory, crashes
+#   robot health      is he well? What is good, what is not, and where to look. robot health page: with curves, in the browser
+#   robot monitor     how he is, in two words and live, in a small window that stays open on this Mac, with his eyes in the menu bar. It opens again at every login. robot monitor off: no more
+#   robot trial       changes to him that are being tried out, with their brakes: what is open, what stayed, what was taken back
+#   robot boop look   which programs are on the robot, and which one starts (needs the USB cable, like the next three)
+#   robot boop copy /Volumes/STICK    a second copy of the robot's backup, on a USB stick. robot boop copy here: in a folder of its own on this Mac
+#   robot boop put    Boop's own program onto the robot. This only checks if everything is ready; with --yes behind it, it does it
+#   robot original    M5Stack's program again. Takes a few seconds, and nothing is lost
+#   robot phone       show the code for the phone page
+#   robot screen      open the big screen in the browser
+#   robot preview     open Boop's new face and screens in the browser, to try them out
+#   robot calendar    connect your calendar, so the robot knows your day
+#   robot phone-alerts    let the robot send messages to your phone
+#   robot log         the last things that happened
+#   robot test        all tests, about a minute. robot test quiet: without the one that opens the loudspeaker. robot test times day: only these
+#   robot quotes      compare every morning quote with the old book it comes from
+#   robot map FILE    the parts of a program with their lines, so nobody has to read all of it. Without FILE: what every file is for
+#   robot safe-to-commit    does anything private stand in the files that Git would take?
+#   robot autostart on|off    start by itself when you log in
+#   robot setup       build everything again, for example on a new Mac (downloads about 20 MB)
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+app="$here/Beep Robot.app"
+python="$here/.venv/bin/python"
+agent="$HOME/Library/LaunchAgents/com.homelab.robot.plist"
+name="gui/$(id -u)/com.homelab.robot"
+watcher="$HOME/Library/LaunchAgents/com.homelab.boop-monitor.plist"
+
+real="$HOME/homelab/robot"      # where the brain runs. A second copy of the project, such as a Git worktree, has no Python of its own and no brain
+if [ ! -x "$python" ] && [ "$here" != "$real" ] && [ -x "$real/.venv/bin/python" ]; then
+    python="$real/.venv/bin/python"
+    case "${1:-}" in
+        status|pulse|log|health|trial) exec "$real/robot" "$@" ;;                # they are about the real one
+        test|map|safe-to-commit|quotes) ;;                                      # about the files of this copy
+        "") ;;
+        *) echo "This is a second copy of the project. The brain and the robot belong to the first one: $real/robot $*"; exit 1 ;;
+    esac
+fi
+
+pid() {     # the running brain, or nothing
+    local p
+    p="$("$python" -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$here/data/status.json" 2>/dev/null)" || return 1
+    ps -o command= -p "$p" 2>/dev/null | grep -q "service.py" && echo "$p"
+}
+
+start() {   # what stands behind it goes to service.py, for example --no-stage
+    if pid > /dev/null; then echo "It is already running."; return 0; fi
+    if [ -f "$agent" ]; then
+        launchctl kickstart "$name"
+    else
+        [ -d "$app" ] || "$here/app/make_app.sh" || return 1
+        open -n -g "$app" --args --stay --quiet "$@"
+    fi
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        pid > /dev/null && { echo "The robot's brain is running."; return 0; }
+        sleep 0.5
+    done
+    echo "It did not start. Look here: robot log"; return 1
+}
+
+stop() {
+    local p
+    p="$(pid)" || { echo "It is not running."; return 0; }
+    kill -TERM "$p"
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+        kill -0 "$p" 2>/dev/null || { echo "Stopped."; return 0; }
+        sleep 0.5
+    done
+    kill -KILL "$p" 2>/dev/null; sleep 0.5
+    kill -0 "$p" 2>/dev/null && { echo "It does not stop. Its process number is $p."; return 1; }
+    echo "It did not stop by itself within ten seconds, so it was stopped the hard way. Nothing is lost by that."
+}
+
+status() {
+    pid > /dev/null || { echo "The brain is not running. Start it with: robot start"; return 1; }
+    "$python" - "$here/data/status.json" <<'PY'
+import json, sys, time
+s = json.load(open(sys.argv[1]))
+fresh = time.time() - s["at"] < 20
+print("Brain:      running" if fresh else "Brain:      stuck? Try: robot restart")
+print("Cloud:      " + {"on": "connected", "refused": "REFUSED: the robot needs a new access point address"}.get(s["link"], s["link"]))
+print("USB cable:  " + ("connected" if s["cable"] else "not connected, and not needed" if s.get("wifi") else "not connected (works without, only the timing is less exact)"))
+p = s.get("pulse") or {}
+if s.get("wifi"):
+    up = p.get("up", 0)
+    print("Boop:       its own screens, over the Wi-Fi" + (", for %s%s. Battery %s%%%s" % ("%d minutes" % (up // 60) if up < 7200 else "%d hours" % (up // 3600), ", after %d crashes" % p["crashes"] if p.get("crashes") else "", p.get("battery"), "" if p.get("plugged") else ", not plugged in") if p else ""))
+elif p:
+    print("Boop:       its own screens are not on the line since %s" % time.strftime("%I:%M %p", time.localtime(p["at"])).lstrip("0"))
+print("Robot:      %s%s" % ({"AI.AGENT": "ready to talk", "DANCE": "on stage", "": "unknown", "LAUNCHER": "on its home screen, where it can't hear you. Tap AI.AGENT on it"}.get(s["app"], "in " + s["app"]), {"idle": ", quiet right now", "listening": ", listening", "speaking": ", talking"}.get(s["robot"], "")))
+print("Stage:      " + {"off": "off (no Bluetooth)", "waiting": "waiting for the DANCE app", "here": "the robot is here"}.get(s["stage"], "show: " + s["stage"]))
+print("Reminders:  %d waiting" % s["waiting"])
+print("Calendar:   %s" % ("%d dates known" % s["dates"] if s.get("calendar") else "not connected (robot calendar)"))
+print("Phone:      %s" % ("gets messages" if s.get("pocket") else "gets no messages (robot phone-alerts)"))
+print("Tools used: %d since the start" % s["calls"])
+PY
+}
+
+case "${1:-}" in
+    start) shift; start "$@" ;;
+    stop) stop ;;
+    restart) shift; stop && start "$@" ;;
+    again) p="$(pid)" && words="$(ps -ww -o command= -p "$p" | tr ' ' '\n' | grep '^--no-')"; stop && start $words ;;
+    status) status ;;
+    pulse) "$python" "$here/boop/tools/pulse.py" "$here/data/pulse.json" ;;
+    health) "$python" "$here/health.py" "${@:2}" ;;
+    trial) "$python" "$here/trials.py" "${@:2}" ;;
+    monitor)
+        launchctl bootout "gui/$(id -u)/com.homelab.boop-monitor" 2>/dev/null
+        if [ "${2:-}" = off ]; then rm -f "$watcher"; echo "It is closed, and it no longer opens at login. Open it again with: robot monitor"; exit 0; fi
+        "$here/app/make_monitor.sh" > /dev/null || exit 1
+        sed -e "s|@APP@|$here/Boop Monitor.app|g" "$here/app/monitor.plist" > "$watcher"
+        for _ in 1 2 3 4 5 6; do launchctl bootstrap "gui/$(id -u)" "$watcher" 2>/dev/null && { echo "Boop's health is on this Mac's screen, and it opens again at every login. Close it for good with: robot monitor off"; exit 0; }; sleep 0.5; done
+        echo "It did not open. Try once more: robot monitor"; exit 1 ;;
+    boop) shift; "$HOME/homelab/tools/esptool/.venv/bin/python" -I "$here/boop/firmware/install.py" "$@" ;;
+    original) "$HOME/homelab/tools/esptool/.venv/bin/python" -I "$here/boop/firmware/install.py" back ;;
+    phone|screen|preview) "$python" "$here/remote.py" "$1" ;;
+    calendar) "$python" "$here/agenda.py" "${2:-}" ;;
+    phone-alerts) "$python" "$here/pocket.py" "${2:-}" ;;
+    quotes) "$python" "$here/quotes.py" ;;
+    safe-to-commit) "$python" "$here/no_secrets.py" "${2:-}" ;;
+    log) tail -n "${2:-20}" "$HOME/homelab/logs/robot.log" ;;
+    map) exec "$python" -I "$here/map.py" "${@:2}" ;;
+    test)
+        out="$(mktemp -d)"; bad=0; not=nothing; only=; sum=0; begin=$(date +%s)
+        for w in "${@:2}"; do if [ "$w" = quiet ]; then not='test_audio\.py$'; else only="$only|test_$w"; fi; done
+        only="${only#|}"; list="$(ls "$here"/tests/test_*.py | grep -E "${only:-.}")"
+        [ -n "$list" ] || { echo "There is no such test. There are: $(ls "$here"/tests/test_*.py | sed 's/.*test_//; s/\.py//' | tr '\n' ' ')"; exit 1; }
+        # low priority, and never all at once: that makes the Mac crawl. Two tests mostly wait, so they run beside the others; the long ones come first
+        some() { nice -n 10 xargs -P "$1" -I{} sh -c 's=$(date +%s); "$1" "$2" > "$3/$(basename "$2")" 2>&1; echo $? $(($(date +%s) - s)) > "$3/$(basename "$2").code"' _ "$python" {} "$out"; }
+        waits='test_(powers|nerve)\.py$'; long='test_(sound|remote|audio|director|stage|link)\.py$'
+        echo "$list" | grep -E "$waits" | some 2 &
+        { for t in sound remote audio director stage link; do echo "$list" | grep "/test_$t\.py$"; done; echo "$list" | grep -vE "$waits|$long"; } | grep -v "$not" | some 3
+        wait
+        for t in $list; do
+            b="$(basename "$t")"
+            [ -f "$out/$b.code" ] || { echo "left out $b"; continue; }
+            read -r code took < "$out/$b.code"
+            n="$(grep -c "^ok" "$out/$b" || true)"; sum=$((sum + n))
+            if [ "$code" = 0 ]; then echo "good   $b ($took s, $n checks)"
+            else echo "WRONG  $b ($took s)"; grep -E "WRONG|FAIL|Error" "$out/$b" | head -5; echo "       all of it: $python $t"; bad=1; fi
+        done
+        [ $bad = 1 ] || echo "ALL GOOD: $sum checks in $(($(date +%s) - begin)) s"
+        rm -rf "$out"; exit $bad ;;
+    autostart)
+        case "${2:-}" in
+            on)
+                stop > /dev/null
+                sed -e "s|@APP@|$app|g" "$here/app/autostart.plist" > "$agent" && launchctl bootstrap "gui/$(id -u)" "$agent" && echo "From now on the robot's brain starts when you log in." ;;
+            off)
+                launchctl bootout "$name" 2>/dev/null
+                rm -f "$agent"; echo "It no longer starts by itself. Start it with: robot start" ;;
+            *) [ -f "$agent" ] && echo "Autostart is on." || echo "Autostart is off." ;;
+        esac ;;
+    setup)
+        [ -x "$python" ] || python3.12 -m venv "$here/.venv" || { echo "This needs Python 3.12."; exit 1; }
+        "$python" -m pip install --quiet --disable-pip-version-check -r "$here/requirements.txt" &&
+        for p in player speaker spotify; do [ "$here/app/$p" -nt "$here/app/$p.swift" ] || swiftc -O "$here/app/$p.swift" -o "$here/app/$p" || exit 1; done &&
+        "$here/app/make_app.sh" && echo "Everything is ready. Start it with: robot start" ;;
+    *) sed -n '2,/^set /p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//' ;;
+esac

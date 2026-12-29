@@ -1,0 +1,7 @@
+# Two programs for the simulated chip: "tape" compares pictures (main.cpp), "alive" lets everybody talk at once (alive.cpp)
+set(program "$ENV{BOOP_PROGRAM}")
+if(program STREQUAL "alive")
+    idf_component_register(SRCS alive.cpp REQUIRES boop espressif__cjson esp_psram nvs_flash esp_eth esp_netif esp_event esp_timer)
+else()
+    idf_component_register(SRCS main.cpp REQUIRES boop espressif__cjson esp_psram nvs_flash)
+endif()

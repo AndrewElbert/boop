@@ -1,0 +1,9 @@
+.venv/
+data/
+*.pyc
+__pycache__/
+Beep Robot.app/
+Boop Monitor.app/
+app/player
+app/speaker
+app/spotify

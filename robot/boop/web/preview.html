@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Boop preview</title>
+<link rel="icon" href="/icon.svg">
+<style>
+  :root { --glow: 0 0 0; --bright: 0 }
+  /* the page is the room around Boop: bright, and dark after "Lights off" */
+  body { --page: #f1e3cf; --middle: #fef8ee; --panel: #fffcf7; --raise: #fbead3; --over: #f7dcb9; --field: #ffffff; --text: #232845; --quiet: #5c6180; --accent: #ff7fb2; --ink: #35091b; --edge: #f0e2cd; --shade: #8a6a4440 }
+  body.dim { --page: #0a0c13; --middle: #171b29; --panel: #161a26; --raise: #232938; --over: #323a50; --field: #10131d; --text: #eef1f8; --quiet: #98a3bb; --edge: #262c3d; --shade: #0009 }
+  * { box-sizing: border-box; margin: 0 }
+  [hidden] { display: none !important }
+  body { min-height: 100vh; font: 16px/1.45 ui-rounded, "SF Pro Rounded", system-ui, sans-serif; color: var(--text); background: radial-gradient(900px 620px at 36% 42%, var(--middle) 0, var(--page) 78%) fixed var(--page); display: grid; grid-template-columns: minmax(0, 1fr) 372px; -webkit-font-smoothing: antialiased }
+  main { display: grid; place-items: center; align-content: center; gap: 18px; padding: 24px 20px; min-width: 0; min-height: 100vh; position: sticky; top: 0; height: 100vh; overflow: hidden }
+
+  /* the robot */
+  .robot { --k: 1; width: calc(720px * var(--k)); height: calc(700px * var(--k)); position: relative; flex: none }
+  .robot > .all { width: 720px; height: 700px; position: absolute; left: 0; top: 0; transform-origin: 0 0; transform: scale(var(--k)); perspective: 1500px }
+  .head { position: absolute; left: 10px; top: 22px; width: 700px; height: 548px; border-radius: 74px; background: linear-gradient(170deg, #fdfcfa, #e9e6e1 58%, #cfcbc6); box-shadow: inset 0 -14px 26px #0002, inset 0 10px 18px #fff; will-change: transform }
+  .head::before, .head::after { content: ""; position: absolute; top: 210px; width: 16px; height: 130px; background: linear-gradient(#e6e2dc, #bdb8b1); z-index: -1 }
+  .head::before { left: -13px; border-radius: 14px 0 0 14px } .head::after { right: -13px; border-radius: 0 14px 14px 0 }
+  .crown { position: absolute; left: 150px; top: -20px; width: 400px; height: 62px; border-radius: 40px; border: 0; background: none; cursor: grab; touch-action: none }
+  .crown i { position: absolute; left: 110px; right: 110px; top: 31px; height: 9px; border-radius: 9px; background: #0000001c; transition: background .25s, box-shadow .25s }
+  .crown.on i { background: var(--accent); box-shadow: 0 0 22px var(--accent) }
+  .crown span { position: absolute; left: 0; right: 0; top: -13px; font-size: 14px; color: var(--quiet); text-align: center; transition: opacity .3s; pointer-events: none }
+  .crown.on span, .petted .crown span { opacity: 0 }
+  .glass { position: absolute; left: 14px; top: 30px; width: 672px; height: 500px; border-radius: 34px; background: #050609; padding: 10px 16px; box-shadow: inset 0 0 0 2px #24283300, 0 1px 0 #fff }
+  canvas { display: block; width: 640px; height: 480px; border-radius: 6px; touch-action: none; cursor: pointer; transition: filter .5s }
+  .neck { position: absolute; left: 300px; top: 562px; width: 120px; height: 44px; background: linear-gradient(90deg, #8d8a86, #c5c1bb 40%, #8d8a86); border-radius: 0 0 12px 12px }
+  .base { position: absolute; left: 186px; top: 592px; width: 348px; height: 92px; border-radius: 36px 36px 30px 30px; background: linear-gradient(#f3f0ec, #cbc7c1); box-shadow: 0 26px 40px var(--shade), inset 0 8px 12px #fff }
+  .lights { position: absolute; left: 34px; right: 34px; top: 40px; display: flex; justify-content: space-between }
+  .lights b { width: 13px; height: 13px; border-radius: 50%; background: rgb(var(--glow) / var(--bright)); box-shadow: 0 0 calc(26px * var(--bright)) calc(9px * var(--bright)) rgb(var(--glow) / var(--bright)), inset 0 0 0 1.5px #fff6; transition: background .18s, box-shadow .18s }
+  .off .lights b { background: #bbb6ae; box-shadow: inset 0 1px 3px #0004 }
+  /* in a dark room the white case is dark, too */
+  .dim .head { background: linear-gradient(170deg, #4c5064, #363a4c 58%, #282b3a); box-shadow: inset 0 -14px 26px #0004, inset 0 6px 14px #7f86a033 }
+  .dim .head::before, .dim .head::after { background: linear-gradient(#3b3f51, #232634) } .dim .crown i { background: #0006 }
+  .dim .glass { box-shadow: 0 1px 0 #6f7690 } .dim .neck { background: linear-gradient(90deg, #1f222e, #353949 40%, #1f222e) }
+  .dim .base { background: linear-gradient(#454a5d, #2a2e3d); box-shadow: 0 26px 40px var(--shade), inset 0 5px 10px #7f86a033 } .dim .off .lights b { background: #232634 }
+  .real .robot { --k: .24 !important }
+  .bubble { min-height: 24px; color: var(--quiet); text-align: center; font-size: 15px; max-width: 560px }
+  .shaken .all { animation: shaken .5s } @keyframes shaken { 20% { transform: scale(var(--k)) translateX(-26px) rotate(-3deg) } 45% { transform: scale(var(--k)) translateX(24px) rotate(3deg) } 70% { transform: scale(var(--k)) translateX(-14px) rotate(-2deg) } }
+  .lifted .all { animation: lifted 1.5s ease-in-out } @keyframes lifted { 35%, 65% { transform: scale(var(--k)) translateY(-46px) rotate(-2deg) } }
+
+  /* the controls */
+  aside { padding: 22px 20px 40px; background: var(--panel); border-left: 1px solid var(--edge); display: grid; align-content: start; gap: 22px; min-height: 100vh }
+  h1 { font-size: 22px; font-weight: 800; letter-spacing: -.01em } h2 { font-size: 14px; font-weight: 700; color: var(--quiet); margin-bottom: 9px }
+  header p { color: var(--quiet); font-size: 14px; margin-top: 3px }
+  .line { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--quiet) }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #ff9a52; flex: none } .dot.on { background: #35b04a }
+  .row { display: flex; flex-wrap: wrap; gap: 7px }
+  button { font: inherit; color: inherit }
+  .row button, .seg button { min-height: 38px; padding: 6px 13px; border: 0; border-radius: 12px; background: var(--raise); cursor: pointer; font-size: 15px; font-weight: 600; transition: background .15s, transform .1s }
+  .row button:hover, .seg button:hover { background: var(--over) } .row button:active { transform: scale(.96) }
+  .row button.big { flex: 1 1 45%; min-height: 46px }
+  .row button[aria-pressed=true], .seg button[aria-pressed=true] { background: var(--accent); color: var(--ink) }
+  button:focus-visible, canvas:focus-visible, input:focus-visible { outline: 3px solid #4a90f5; outline-offset: 2px }
+  .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 7px }
+  form { display: flex; gap: 7px } input[type=text] { flex: 1; min-width: 0; min-height: 42px; border-radius: 12px; border: 1px solid var(--edge); background: var(--field); color: var(--text); font: inherit; padding: 0 12px }
+  form button { border: 0; border-radius: 12px; background: var(--accent); color: var(--ink); font-weight: 700; padding: 0 16px; cursor: pointer }
+  .numbers { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-size: 14px; color: var(--quiet) } .numbers b { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 700 }
+  small { display: block; color: var(--quiet); font-size: 13px; margin-top: 8px }
+  @media (max-width: 1060px) { body { grid-template-columns: minmax(0, 1fr) } main { min-height: 0; height: auto; position: static; padding: 26px 8px 10px } aside { border-left: 0; border-top: 1px solid var(--edge); min-height: 0 } }
+  @media (prefers-reduced-motion: reduce) { .shaken .all, .lifted .all { animation: none } }
+</style>
+
+<main>
+  <div class="robot off" id="robot"><div class="all">
+    <div class="neck"></div>
+    <div class="base"><div class="lights"><b></b><b></b><b></b><b></b><b></b><b></b></div></div>
+    <div class="head" id="head">
+      <div class="glass"><canvas id="glass" width="320" height="240" tabindex="0" aria-label="Boop's screen. Click it like a finger; arrow keys change the screen, space talks."></canvas></div>
+      <button class="crown" id="crown" aria-label="Pet Boop's head"><i></i><span>stroke its head here</span></button>
+    </div>
+  </div></div>
+  <p class="bubble" id="bubble" aria-live="polite">Use your mouse like a finger. Try its nose, its eyes, a tickle, or a swipe to the left. On "This weekend" flick up and down.</p>
+</main>
+
+<aside>
+  <header><h1>Boop, the new face</h1><p>The same program that is meant for the robot, running in your browser. Nothing on the real Boop changes.</p></header>
+  <div class="line"><span class="dot" id="dot"></span><span id="state">Starting</span></div>
+  <section><h2>Your hands</h2><div class="row"><button class="big" id="morning">A new morning</button><button class="big" id="shake">Shake it</button><button class="big" id="lift">Pick it up</button><button class="big" id="dark" aria-pressed="false">Lights off</button><button class="big" id="real" aria-pressed="false">Real size</button></div></section>
+  <section><h2>What it dreams</h2><div class="row" id="dreams"></div><small>With the lights off the dreams come by themselves. Touch the screen to wake it up.</small></section>
+  <section><h2>Practice talks</h2><div class="row" id="talks"></div><small>Boop shows the screen that belongs to the answer, by itself.</small></section>
+  <section id="ask" hidden><h2>Ask the real Boop</h2><form id="form"><input type="text" id="words" maxlength="200" placeholder="When is my next train?" aria-label="A question for the real Boop"><button>Ask</button></form><small>This Mac says it out loud to the robot. The face here follows along.</small></section>
+  <section><h2>Screens</h2><div class="row" id="pages"></div></section>
+  <section><h2>Feelings the AI can send</h2><div class="row" id="feelings"></div></section>
+  <section><h2>Things that happen</h2><div class="row" id="events"></div></section>
+  <section><h2>What it knows</h2><div class="seg"><button id="live" aria-pressed="true">Live from your brain</button><button id="sample" aria-pressed="false">Made-up day</button></div></section>
+  <section><h2>Speed on the robot</h2><div class="numbers"><b id="fps">0</b><span>pictures a second</span><b id="part">0 %</b><span>of the screen is sent again for each one</span><b id="kb">0</b><span>kB memory</span></div>
+    <div class="row" style="margin-top:10px"><button id="slow" aria-pressed="true">As slow as Boop</button></div><small>The work was counted on a simulated chip. Not measured on the robot yet.</small></section>
+</aside>
+
+<script type="module">
+import { FEELINGS, load, PAGES } from "/boop.js";
+import { calm, cover, NOW, OTHERS, QUIET, SAMPLE, song, SONGS, SPOTS, TIMERS, TROUBLE, WORDS } from "/boop-sample.js";
+
+const $ = id => document.getElementById(id), robot = $("robot"), glass = $("glass"), paper = glass.getContext("2d", { alpha: false });
+const store = { get: (k, d) => { try { return JSON.parse(localStorage["boop." + k]) ?? d } catch { return d } }, set: (k, v) => { try { localStorage["boop." + k] = JSON.stringify(v) } catch {} } };
+const say = text => $("bubble").textContent = text;
+if (matchMedia("(pointer: coarse)").matches) say("Touch it: its nose, its eyes, a tickle, or a swipe to the left.");
+const phones = () => { try { return localStorage["robot-key"] || "" } catch { return "" } };                     // the phone page has the key already
+const key = new URLSearchParams(location.hash.slice(1)).get("k") || store.get("key", "") || phones();
+if (location.hash.includes("k=")) store.set("key", key), history.replaceState(null, "", location.pathname);
+
+// ---------------------------------------------------------------- small sounds
+let air, ringing;
+function beep(notes, loud) {
+  air ??= new AudioContext();
+  if (air.state === "suspended") air.resume().catch(() => {});
+  for (const [from, to, at, long] of notes) {
+    const o = air.createOscillator(), g = air.createGain(), t = air.currentTime + at;
+    o.frequency.setValueAtTime(from, t), o.frequency.exponentialRampToValueAtTime(to, t + long);
+    g.gain.setValueAtTime(0, t), g.gain.linearRampToValueAtTime(loud, t + .012), g.gain.exponentialRampToValueAtTime(.0001, t + long);
+    o.connect(g).connect(air.destination), o.start(t), o.stop(t + long + .02);
+  }
+}
+const SOUNDS = { tick: [[900, 700, 0, .05]], pop: [[420, 980, 0, .1]], ring: [[660, 660, 0, .16], [880, 880, .17, .16], [1100, 1100, .34, .3]] };
+
+// ---------------------------------------------------------------- the brain on this Mac
+let link, live = store.get("live", true), online = false, wait = 1000;
+const known = new Map();                                                       // the last message for each subject, live ones
+function connect() {
+  if (!key) return status(false, "Not connected. Open this page with: robot preview");
+  link = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/live");
+  link.onopen = () => link.send(JSON.stringify({ key, role: "boop" }));
+  link.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (!m.t) return;
+    if (m.t === "note") say(m.text);
+    if (!online) online = true, wait = 1000, status(true, "Connected to the brain on this Mac");
+    if (!["feel", "mode", "heard", "says", "show", "note"].includes(m.t)) known.set(m.t, m);
+    if (live && !(busy && m.t === "mode")) boop.message(m);
+  };
+  link.onclose = e => {
+    online = false, link = null;
+    if (e.code === 4401) return store.set("key", ""), status(false, "Wrong key. Open this page with: robot preview");
+    status(false, "The brain is not running. I try again in a moment."), live && boop.message({ t: "bye" });       // on the made-up day nobody is missed
+    setTimeout(connect, wait), wait = Math.min(wait * 1.6, 15000);
+  };
+}
+function status(on, text) { $("dot").classList.toggle("on", on), $("state").textContent = text, $("ask").hidden = !on }
+const command = m => online && live ? link.send(JSON.stringify(m)) : pretend(m);
+
+// without the brain, or on the made-up day, the page answers itself
+let fake = structuredClone(SAMPLE);
+const have = t => fake.find(m => m.t === t), shift = () => live ? 0 : NOW - began;
+const began = Date.now() / 1000;
+const clock = () => Date.now() / 1000 + shift();
+function pretend(m) {
+  const now = Math.round(clock()), T = have("timers"), O = have("out"), M = have("music");
+  if (m.do === "remind") { const [min, sec = 0] = m.when.match(/\d+/g).map(Number), name = m.what ?? "timer"; T.rows.push({ id: "t" + now, what: name[0].toUpperCase() + name.slice(1), at: now + min * 60 + sec, made: now, kind: "timer" }), boop.message(T); }
+  if (m.do === "cancel") T.rows = T.rows.filter(r => r.id !== m.id), boop.message(T);
+  if (m.do === "snooze") T.rows.push({ id: "t" + now, what: "Once more", at: now + m.minutes * 60, made: now, kind: "timer" }), boop.message(T);
+  if (m.do === "going") O.rows.filter(r => r.title === m.title).forEach(r => r.going = m.on), boop.message(O), say(m.on ? "The real Boop makes a reminder now, an hour and a quarter before it starts." : "No reminder.");
+  if (m.do === "spot") O.spot = SPOTS[(SPOTS.findIndex(s => s.name === O.spot.name) + 1) % SPOTS.length], boop.message(O);
+  if (m.do === "volume") M.volume = Math.round(m.level * 100), boop.message(M);
+  if (m.do === "music") player(m);
+  if (m.do === "words") {                                                      // the goal and its star
+    const W = have("words"), done = m.act === "did";
+    if (m.act === "another") Object.assign(W, [...OTHERS, WORDS][nthWords++ % 3]);
+    if (done || m.act === "undo") W.stars += done - W.done, W.done = +done;
+    W.seen = 1, boop.message(W);
+  }
+  if (m.do === "message") say(`A heart for ${m.to}. The real Boop would tell them.`);
+}
+let nthWords = 0, nth = -1;                                                                  // which of the three made-up songs
+function player(m) {
+  const now = Math.round(clock()), M = have("music"), at = M.playing ? now - M.began : M.at, soft = M.picks.find(p => p.calm && p.say === m.what);
+  const show = x => (Object.assign(M, x, { volume: M.volume }), boop.message(M)), start = n => (nth = (n + SONGS.length) % SONGS.length, boop.message(cover(nth)), show(song(nth, 1, 0, now)));
+  if (m.act === "stop") show(QUIET);
+  else if (m.act === "pause") show({ playing: 0, at });
+  else if (m.act === "play") show({ playing: 1, began: now - at });
+  else if (m.act) start(nth + (m.act === "next" ? 1 : at > 5 ? 0 : -1));
+  else setTimeout(() => soft ? show(calm(soft.name)) : start(nth + 1), 900);
+}
+setInterval(() => { const M = have("music"); if (!(online && live) && M.kind === "s" && M.playing && clock() - M.began > M.length) player({ act: "next" }) }, 1000);
+function choose(real) {
+  live = real;
+  $("live").setAttribute("aria-pressed", real), $("sample").setAttribute("aria-pressed", !real);
+  if (real) for (const t of ["sky", "trains", "plans", "timers", "out", "cover", "music", "words", "notices", "mail", "ring"]) boop.message(known.get(t) ?? { t, rows: [], id: "", name: "", title: t === "out" ? "This weekend" : "" });
+  if (real && known.has("hello")) boop.message(known.get("hello"));
+  if (real && !online) boop.message({ t: "bye" });
+  if (!real) { fake = structuredClone(SAMPLE); for (const m of fake) boop.message(m) }
+}
+
+// ---------------------------------------------------------------- a practice talk: listen, think, answer, with real facts when there are some
+let busy = 0;
+const sleep = s => new Promise(r => setTimeout(r, s * 1000));
+const fact = t => live && known.get(t)?.rows?.length !== 0 && known.get(t) || have(t);
+const TALKS = {
+  "Next train?": ["When is my next train?", "Trains", "happy", () => {                    // the big card shows the same one: the train to leave for first
+    const now = clock(), r = fact("trains").rows.map(r => ({ ...r, left: (r.at.find(t => t - Math.max(0, r.walk) * 60 > now) - now) / 60 })).filter(r => r.left > 0).sort((a, b) => a.left - Math.max(0, a.walk) - b.left + Math.max(0, b.walk))[0];
+    return r ? `The next train to ${r.to} leaves ${r.stop} in ${Math.max(1, Math.round(r.left))} minutes. ${r.walk > 0 ? `It is a ${r.walk} minute walk, so leave in ${Math.max(0, Math.floor(r.left - r.walk))}.` : "Have a good ride!"}` : "I see no trains right now. Sorry!";
+  }],
+  "Weather?": ["What's the weather like?", "Weather", "happy", () => { const s = fact("sky"); return s ? `It is ${s.now} degrees and ${s.text}. ${s.say}. ${s.take === "umbrella" ? "Take an umbrella!" : s.take === "coat" ? "Put on something warm." : ""}` : "I don't know the weather yet."; }],
+  "This weekend?": ["What's going on this weekend?", "Weekend", "cool", () => {                      // the posters follow the words
+    const o = fact("out"), day = r => new Date((r.at + zone) * 1000).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" }), picks = o.rows.filter(r => r.at > clock()).slice(0, 3);
+    return [...picks.map(r => `${r.title.replace(/[.!?]+/g, "")} on ${day(r)}${r.place ? " at " + r.place : ""}.`), o.spot?.name ? `And for dinner: ${o.spot.name}. ${o.spot.order}!` : ""].join(" ").trim() || "I have no list right now. Ask me again when the brain runs.";
+  }],
+  "My words for today?": ["What are my words for today?", "Words", "loving", () => { const w = fact("words"); return w?.say ? `${w.say} ${w.by}. And your goal for today: ${w.goal}` : "I have no words yet. Ask me again when the brain runs."; }],
+  "Tell me a secret": ["Tell me a secret!", "Face", "embarrassed", () => "Okay, but don't tell anybody. When you stroke my head, I forget what I was thinking about."],
+  "I'm sad today": ["I had a bad day.", "Face", "sad", () => "Oh no. I'm sorry to hear that. Do you want to tell me about it? I'm right here."],
+  "5 minute timer": ["Set a timer for 5 minutes.", "Timers", "confident", () => { if (!live || !online) pretend({ do: "remind", when: "5" }); return "Five minutes, starting now!" + (live && online ? " Well, this is only practice, so I did not really set one." : ""); }],
+  "I love you": ["I love you, Boop!", "Face", "loving", () => "I love you too! I would hug you if I had arms."],
+};
+async function talk(name) {
+  if (busy) return;
+  const me = busy = Math.random(), [heard, page, feel, answer] = TALKS[name], still = () => busy === me;
+  boop.message({ t: "show", page: "Face" }), boop.message({ t: "mode", name: "listening" });
+  const end = Date.now() + 1700;
+  while (Date.now() < end && still()) boop.wasm.loud(Math.random() ** 1.5), await sleep(.09);
+  boop.wasm.loud(-1);
+  if (still()) boop.message({ t: "mode", name: "thinking" }), boop.message({ t: "heard", text: heard }), await sleep(1.5);
+  if (still()) {
+    const text = answer();
+    boop.message({ t: "show", page, to: page === "Words" ? "aloud" : "" }), boop.message({ t: "mode", name: "speaking" }), boop.message({ t: "feel", name: feel });
+    say("Boop: " + text);
+    for (const part of text.match(/[^.!?]+[.!?]+/g) ?? [text]) if (still()) boop.message({ t: "says", text: part.trim() }), await sleep(.3 + part.length * .062);       // sentence by sentence, as the cloud sends them
+    await sleep(.7);
+  }
+  if (still()) boop.message({ t: "mode", name: "idle" });
+  busy = 0;
+}
+
+// ---------------------------------------------------------------- start
+const boop = await load(await (await fetch("/boop.wasm")).arrayBuffer(), {
+  send: command,
+  listen: on => { if (on) { const names = Object.keys(TALKS); talk(names[Math.floor(Math.random() * names.length)]), say("A practice talk. The microphone in this preview is off."); } else busy = 0, boop.message({ t: "mode", name: "idle" }); },
+  light: percent => glass.style.filter = percent < 80 ? `brightness(${.4 + .6 * Math.sqrt(percent / 80)})` : "",       // the usual brightness shows the true colors
+  sound: name => { clearInterval(ringing); if (name === "hush") return; beep(SOUNDS[name] ?? SOUNDS.tick, name === "ring" ? .1 : .05); if (name === "ring") { let n = 0; ringing = setInterval(() => ++n < 12 && boop.wasm.busy() ? beep(SOUNDS.ring, Math.min(.35, .1 + .05 * n)) : clearInterval(ringing), 1100); } },       // louder from ring to ring
+  keep: (name, value) => store.set(name, value),
+}, Date.now() % 1e9);
+const zone = -new Date().getTimezoneOffset() * 60;
+boop.message({ t: "hello", zone });
+boop.message({ t: "set", light: store.get("light", 85), volume: store.get("volume", 60) });
+
+function buttons(where, names, press) {
+  for (const [i, n] of names.entries()) { const b = document.createElement("button"); b.textContent = n, b.onclick = () => press(i, n, b), $(where).append(b); }
+}
+buttons("talks", Object.keys(TALKS), (i, n) => talk(n));
+buttons("pages", PAGES, (i, n) => boop.message({ t: "show", page: n }));
+buttons("feelings", FEELINGS.slice(0, 21), (i, n) => (boop.message({ t: "show", page: "Face" }), boop.wasm.act(i, 4), say("The AI sends: " + n)));
+const later = [];
+buttons("events", ["Timer rings", "Storm warning", "A message", "Music", "Party hat", "Scarf"], (i, n, b) => {
+  if (i === 0) boop.message({ t: "ring", id: "x", what: "Pasta", kind: "timer" });
+  if (i === 1) boop.message(known.get("notices") && live ? { ...known.get("notices"), rows: [] } : { t: "notices", rows: [] }), boop.message(TROUBLE), later.push(setTimeout(() => live && boop.message(known.get("notices") ?? { t: "notices", rows: [] }), 60000));
+  if (i === 2) boop.message({ t: "show", page: "Face" }), boop.message({ t: "mail", id: "x", to: "you", from: "Boop", text: "This is how a message looks. You can leave one for somebody, and only they should tap it." });
+  if (i === 3) { const on = b.getAttribute("aria-pressed") !== "true"; b.setAttribute("aria-pressed", on); if (on) boop.message(cover(0)); else if (live && known.has("cover")) boop.message(known.get("cover")); boop.message(on ? song(0, 1, 40, clock()) : live && known.get("music") || QUIET); }
+  if (i > 3) { const on = b.getAttribute("aria-pressed") !== "true"; [...$("events").children].slice(4).forEach(x => x.setAttribute("aria-pressed", false)); b.setAttribute("aria-pressed", on); boop.message({ t: "show", page: "Face" }), boop.message({ t: "wear", hat: on ? ["party", "scarf"][i - 4] : "" }); }
+});
+
+// hands
+const at = e => { const r = glass.getBoundingClientRect(); return [Math.round((e.clientX - r.left) / r.width * 320), Math.round((e.clientY - r.top) / r.height * 240)] };
+glass.onpointerdown = e => { try { glass.setPointerCapture(e.pointerId) } catch {} boop.wasm.touch(...at(e), 1), glass.down = true };
+glass.onpointermove = e => { if (glass.down) boop.wasm.touch(...at(e), 1) };
+glass.onpointerup = glass.onpointercancel = e => { if (glass.down) boop.wasm.touch(...at(e), 0); glass.down = false };
+glass.onkeydown = e => {
+  if (e.key === " ") boop.wasm.touch(20, 120, 1), setTimeout(() => boop.wasm.touch(20, 120, 0), 60), e.preventDefault();
+  if (e.key === "ArrowRight" || e.key === "ArrowLeft") boop.message({ t: "show", page: PAGES[(boop.wasm.page() + (e.key === "ArrowRight" ? 1 : PAGES.length - 1)) % PAGES.length] }), e.preventDefault();
+};
+let petting;
+const pet = on => { clearTimeout(petting); if (on) $("crown").classList.add("on"), robot.classList.add("petted"), boop.wasm.pet(1), petting = setTimeout(() => pet(false), 900); else $("crown").classList.remove("on"), boop.wasm.pet(0) };
+$("crown").onpointermove = () => pet(true), $("crown").onpointerdown = () => pet(true), $("crown").onpointerleave = () => { clearTimeout(petting), petting = setTimeout(() => pet(false), 250) };
+$("crown").onkeydown = e => { if (e.key === " " || e.key === "Enter") pet(true) };
+const move = name => { robot.classList.remove(name), robot.offsetWidth, robot.classList.add(name), setTimeout(() => robot.classList.remove(name), 1600) };
+$("morning").onclick = () => { if (document.body.classList.contains("dim")) lights(true); say(boop.wasm.sunrise() ? "The real one comes once a day: when the light goes on, at the first touch, or after the alarm. Then try \u201cI did it\u201d." : "There are no words yet. Try the made-up day.") };
+$("shake").onclick = () => (move("shaken"), boop.wasm.shake()), $("lift").onclick = () => (move("lifted"), boop.wasm.lift());
+const lights = on => {                                                          // off: Boop falls asleep
+  $("dark").setAttribute("aria-pressed", !on), document.body.classList.toggle("dim", !on);
+  if (!on) boop.message({ t: "show", page: "Face" });
+  boop.wasm.dark(on ? 0 : 1);
+};
+$("dark").onclick = e => { const on = e.currentTarget.getAttribute("aria-pressed") !== "true"; lights(!on), say(on ? "Dark now. It yawns, falls asleep in a few seconds and puts on its night colors." : "Good morning!") };
+buttons("dreams", ["Sheep on the train", "Counting sheep", "Surfing duck", "Pizza with wings", "In space"], i => (lights(false), boop.wasm.dream(i), say("Shh. When the bubble bursts, the dream is over.")));
+$("real").onclick = e => { const on = e.currentTarget.getAttribute("aria-pressed") !== "true"; e.currentTarget.setAttribute("aria-pressed", on), document.body.classList.toggle("real", on), say(on ? "About as small as the real screen: 2 inches. Can you still read everything?" : "") };
+$("slow").onclick = e => e.currentTarget.setAttribute("aria-pressed", slow = !slow);
+$("live").onclick = () => (store.set("live", true), choose(true)), $("sample").onclick = () => (store.set("live", false), choose(false));
+$("form").onsubmit = e => { e.preventDefault(); const text = $("words").value.trim(); if (text && online) link.send(JSON.stringify({ do: "ask", text })), $("words").value = "", say("Asking the robot: " + text) };
+const fit = () => { const box = document.querySelector("main").getBoundingClientRect(), wide = innerWidth > 1060; robot.style.setProperty("--k", Math.min(1, (box.width - 24) / 730, wide ? (innerHeight - 90) / 705 : 1).toFixed(3)) };
+addEventListener("resize", fit), fit();
+
+// ---------------------------------------------------------------- the pictures
+// As slow as Boop: a picture every 30 ms, every 20 under a finger, every 40 asleep, and later when there is a lot to paint (firmware/components/boop/device.cpp).
+// The work was counted on the simulated chip: 1.5 ms for a picture, 0.2 for 1,000 pixels on their way to the glass, 0.36 for 1,000 times "how far away is your edge?".
+// Times two, because the real chip also waits for its slow memory. That one is an estimate.
+let slow = true, due = 0, hand = false, count = 0, share = 0, since = performance.now();
+function picture(ms) {
+  requestAnimationFrame(picture);
+  if (slow && ms < due - 4 && hand === !!glass.down) return;                      // a finger that comes or goes gets its answer at once
+  hand = !!glass.down;
+  const sent = boop.wasm.frame(ms, clock()), work = 2 * (1.5 + sent * .0002 + boop.wasm.work(0) * .00036);
+  if (sent) paper.putImageData(new ImageData(boop.pixels(), 320, 240), 0, 0);
+  due = ms + Math.max(hand ? 20 : FEELINGS[boop.wasm.shows()] === "asleep" ? 40 : 30, work / .62);
+  count++, share += sent / 76800;
+  const g = boop.wasm.glow(), rgb = [g >> 16 & 255, g >> 8 & 255, g & 255], bright = Math.max(...rgb) / 255;
+  robot.classList.toggle("off", bright < .05);
+  if (bright >= .05) robot.style.setProperty("--glow", rgb.map(v => Math.round(v / bright)).join(" ")), robot.style.setProperty("--bright", (.35 + .65 * bright).toFixed(2));
+  $("head").style.transform = `rotateY(${boop.wasm.yaw().toFixed(2)}deg) rotateX(${boop.wasm.pitch().toFixed(2)}deg)`;
+  if (ms - since > 900) {
+    $("fps").textContent = Math.round(count * 1000 / (ms - since)), $("part").textContent = Math.round(share / count * 100) + " %", $("kb").textContent = boop.wasm.kilobytes();
+    count = share = 0, since = ms;
+  }
+}
+choose(live && !!key);
+connect();
+requestAnimationFrame(picture);
+window.boop = boop;                                                            // for tests and for curious people
+</script>
+</html>

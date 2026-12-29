@@ -1,0 +1,9 @@
+secrets/
+/backups/
+/logs/
+/tools/
+/cache/
+.env
+*.bin
+__pycache__/
+.DS_Store
