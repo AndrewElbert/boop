@@ -25,6 +25,13 @@ that was. Five dreams, at first every few seconds, deep in the night one every f
 which dream it had (`{"do": "dreamed"}`), so "What did you dream?" gets the right answer. A new dream is a function in
 `src/sleep.cpp` that draws the moment `t`, a name in `NAMES`, in `web/boop.js` and a sentence in `soul.py` (`PICTURES`).
 
+## A nap by day
+
+The owner asked whether a face that is on all day wears the screen out. This kind of screen (IPS LCD) keeps no shadow of an old picture, as some televisions do, but the light behind it ages by the hour, and faster the brighter
+it is. So when it has been bright and quiet for ten minutes, Boop yawns, shuts his eyes and breathes slowly, and the light goes down to a third. The colors, the time, the weather and the next date stay. Now and then one eye looks
+whether everything is all right. His name, a touch, a warning, or any sound in the room opens his eyes at once, with the full light. One sound alone may come from the neighbors: then he naps again after two minutes. Somebody who is really there is heard more than once. No nap while a timer runs, while music plays, or while another page is open.
+It is `naps()` in `src/life.h`, and what counts as a sound stands in `firmware/robot/room.h`.
+
 ## Less is more
 
 After an hour with the screens on the real robot there was too much on them. So one screen
@@ -76,13 +83,19 @@ them, `Page::take` unpacks them. A sun that is half way up goes on rising.
 
 1. `Boop::tick()` moves everything a little and writes down what should be there now: a list of shapes (`Scene`) for each part that
    we paint ourselves, and LVGL's own objects for texts and cards. Nothing is painted yet.
-2. `Sketch::keep()` compares the list with the last one. Only places that look different are due.
-3. LVGL fetches the due places in strips of 320 x 10 points. Only then `Sketch::paint()` paints the shapes in that strip. What lies under a
-   pop-up is never painted at all.
-4. While one strip is on its way to the display (1.3 ms), the next one is painted. That needs two strips, so each is only 10 rows high:
-   together as much memory as M5Stack's single one.
+2. `Sketch::keep()` compares the list with the last one. Only places that look different are due. When a quarter of the glass is due already, what
+   moved by a pixel at the most waits for one of the next pictures, half a second at the longest. Until then it stays in the list as it was, so nothing is
+   ever half old and half new. Without that his breath had his whole face painted at once.
+3. LVGL fetches the due places in strips of 320 x 20 points. Only then `Sketch::paint()` paints the shapes in that strip, right into it, and with the
+   two halves of a color in the order that the display wants. Nobody copies or turns anything afterwards. What lies under a pop-up is never painted at all.
+4. While one strip is on its way to the display (2.6 ms), the next one is painted. That needs two strips in the small, fast memory, 12.8 kB each.
+5. A new page is made in one picture and painted from the next one on, a quarter of the glass at a time. Both at once would be the slowest picture of all.
+6. The code that paints most runs from the small, fast memory (`firmware/components/boop/hot.lf`): the chip waits longer for the big one than it calculates.
+7. LVGL asks every object six times for every strip. So make things with the functions of `ui.h`, which only answer what they can, and hide a whole
+   layer in which nothing is with `layer()`. (LVGL's own way to hide a thing crashes for an object without a parent.)
 
-`firmware/simulate.sh count` counts the work of every picture on a simulated chip: the same program always gives the same numbers. Do it before and
+`firmware/simulate.sh slow` says how long a picture takes and which function needs the time: that simulated chip knows how slow the big memory is. Compare its
+table before and after a change to how something is painted. `firmware/simulate.sh count` counts only the instructions, but on every single screen: the same program always gives the same numbers. Do it before and
 after a change to how something is drawn or moves (`scene`, `face`, `posters`, a new screen), not for another word or color. Above 40 ms people see a stutter while something moves, above 100 ms always. The slowest are always the first pictures of a screen.
 
 ## When the Mac sleeps
@@ -130,7 +143,7 @@ again: a look at the clock at 3 AM stays dark. Both are one row each in `src/loo
 | `src/scene` | draws round shapes with soft edges, and finds out which part of the screen changed |
 | `src/look` | the colors for day and night, the proportions of the face, and `tone()`: any color, dark enough to read letters in it |
 | `src/face` | the face as a list of numbers on springs, and the 29 feelings |
-| `src/life` | behaviour: blinking, looking around, listening, talking, being tickled, falling asleep |
+| `src/life` | behaviour: blinking, looking around, listening, talking, being tickled, napping, falling asleep |
 | `src/sleep` | the blanket, the snore bubble and five dreams, each one a function of time |
 | `src/stage`, `src/posters` | a small theater for cartoons, the thirteen scenes that play on it, their small still pictures, and Boop sitting and breathing |
 | `src/weekend.cpp` | the list of ideas, the restaurant, and the details of both |
@@ -188,6 +201,9 @@ check("what people get", w.page() === "Timers" && !w.log.sent.length, w.log.sent
 
 `check.mjs` runs three parts at a time, takes about 15 seconds and prints only what is wrong (`--all`: everything). It also has an automatic eye (`web/eyes.cpp`). On every screen, by day and by night, no text may touch another
 one, be cut off, or be too pale for its background. Look at the pictures anyway: it cannot tell whether something is pretty.
+
+`../robot test wild` is the rough one: news in any order, fingers everywhere, photos, jumps of the clock, 60,000 pictures in all. It runs on this Mac with a watchdog that finds the first byte beside its
+place, and the first point on the glass that is old. Touched the way he paints? Then let it play 500 days: `../.venv/bin/python ../tests/test_wild.py 500`, two minutes.
 
 The python for the pictures is `~/homelab/tools/drawing/venv/bin/python -I`. `build.sh` needs `~/homelab/tools/drawing` (LVGL 9.5.0, wasi-sdk 35, cJSON 1.7.19). The preview does not: `web/boop.wasm`
 is in Git. The fonts are made by `tools/make_fonts.py` from Nunito, Fraunces and Material Symbols.

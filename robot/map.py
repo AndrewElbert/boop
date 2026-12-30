@@ -116,10 +116,11 @@ def main(args):
         same = {"tests": [], "content": []}                                      # they all do the same kind of thing: one line for all of them
         for p in every():
             folder = p.relative_to(HERE).parts[0]
+            pair = [q for q in (p.with_suffix(s) for s in ((".cpp", ".cc") if p.suffix == ".h" else (".h",) if p.suffix in (".cpp", ".cc") else ())) if q.is_file() and about(q) == about(p)]
             if folder in same:
                 same[folder].append(p.name)
-            else:
-                print("%s  %.0fk  %s" % (p.relative_to(HERE), max(1, tokens(p) / 1000), short(about(p), 76)))
+            elif not (pair and p.suffix == ".h"):                                # it stands beside its .cpp, which says the same about itself
+                print("%s  %.0fk  %s" % ("%s%s" % (p.relative_to(HERE), ", .h" if pair else ""), max(1, sum(map(tokens, [p, *pair])) / 1000), short(about(p), 66)))
         for folder, names in same.items():
             print("%s/  %s" % (folder, " ".join(names)))
         print("\nThe number: how many thousand tokens the whole file costs. robot map FILE shows its parts with their lines.")

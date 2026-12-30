@@ -42,7 +42,17 @@ r = run("powers.py", "weather"); check("a word picks a few parts", r.returncode 
 r = run("pages.cpp"); check("a file is found by its name alone", r.stdout.startswith("boop/src/pages.cpp: "), r.stdout[:80])
 r = run("nonsense.py"); check("a file that does not exist", r.returncode == 1 and "no file nonsense.py" in r.stdout, r.stdout)
 r = run(); empty = [l for l in r.stdout.split("\n") if re.search(r"  \d+k  $", l)]
+names = [str(p.relative_to(ROOT)) for p in maps.every()]
+missing = [n for n in names if not n.startswith(("tests/", "content/")) and not re.search(r"^%s(, \.h)?  \d" % re.escape(n), r.stdout, re.M) and not (n.endswith(".h") and re.search(r"^%s\.(cpp|cc), \.h  " % re.escape(n[:-2]), r.stdout, re.M))]
+check("no file is left out of it: a .h that says the same as its .cpp stands beside it", not missing and "boop/src/dawn.cpp, .h  " in r.stdout and "\nboop/src/boop.h  " in r.stdout, missing[:5])
 check("the list of all files is short, and every one says what it is for (%d bytes)" % len(r.stdout), len(r.stdout) < 16000 and not empty, empty)
+check("  a file and its header say it only once", len(re.findall(r"^boop/src/life\.(?:cpp|h)", r.stdout, re.M)) == 1 and "the same\n" not in r.stdout)
+
+# Every test cleans up behind itself: what makes a folder and does not clean up (mkdtemp) has to import tidy.py first, or pretend.py, which does that, too
+from_pretend = ("tidy", "pretend", "pretend_boop", "pretend_web", "pretend_spotify")
+messy = [p.name for p in sorted((ROOT / "tests").glob("*.py")) if "tempfile.mkdtemp(" in (t := p.read_text("utf-8")) and p.name not in ("tidy.py", "test_sound.py", "test_map.py")
+         and not re.search(r"^(import|from) .*\b(%s)\b[^\n]*\n(?s:.*)tempfile\.mkdtemp\(" % "|".join(from_pretend), t, re.M)]
+check("no test leaves folders on this Mac", not messy, messy)
 
 # a second copy of the project. The home folder is a pretended one: whatever goes wrong here, the real brain does not notice
 with tempfile.TemporaryDirectory() as d:
@@ -54,7 +64,8 @@ with tempfile.TemporaryDirectory() as d:
     for name in ("robot", "map.py"):
         shutil.copy(ROOT / name, second / name)
     def go(*words, script="robot"):
-        r = subprocess.run(["/bin/bash", str(second / script), *words], capture_output=True, text=True, env={**os.environ, "HOME": str(d)}, cwd="/", timeout=20)
+        env = {k: v for k, v in os.environ.items() if k != "BOOP_BUILD"} | {"HOME": str(d)}      # whoever works in a second copy has it set. Then build.sh would not ask, but begin, in their real folder
+        r = subprocess.run(["/bin/bash", str(second / script), *words], capture_output=True, text=True, env=env, cwd="/", timeout=20)
         return r.returncode, r.stdout + r.stderr
     code, said = go("map", "map.py")
     check("a second copy of the project finds a Python, and looks at its own files", code == 0 and said.startswith("map.py: "), said[:200])

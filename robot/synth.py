@@ -1066,3 +1066,19 @@ def ambient(name):
     """A background sound of 60 seconds that can be repeated without a click."""
     make = _AMB[name]
     return _file("ambient", name, lambda: _finish(make(_rng("ambient " + name), _n(LOOP)), .05, rms, loop=True, least=.35))
+
+
+def ahead():
+    """Make everything that is not there yet, so that nobody has to wait for it. The beat for CPR first."""
+    beat()
+    for make, names in ((ambient, _AMB), (effect, _FX)):
+        for name in names:
+            make(name)
+
+
+if __name__ == "__main__":                              # service.py starts it, a while after its own start
+    try:
+        os.nice(19)
+    except OSError:                                     # it is polite already: beyond 20 macOS says no
+        pass
+    ahead()

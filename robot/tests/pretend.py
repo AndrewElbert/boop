@@ -2,7 +2,7 @@
 
   NET["piece of the address"] = an answer, or a function that gets the question; None means "no internet"
 """
-import datetime as dt, json, os, sys, tempfile
+import datetime as dt, json, os, sys, tempfile, tidy
 from pathlib import Path
 os.environ["ROBOT_SILENT"] = "1"
 os.environ["ROBOT_DATA"] = tempfile.mkdtemp(prefix="robot-test-")
@@ -37,7 +37,7 @@ async def _get(url, params=None, keep=600, seconds=6, old_ok=True, body=None):
                 break
             return answer if isinstance(answer, (bytes, str)) else json.dumps(answer).encode()
     raise web.Trouble("I can't reach that website right now. The internet may be slow.")
-web.get = _get
+REAL, web.get = web.get, _get                # the real one is for the test of web.get itself
 
 
 def brain(now, home=HOME):

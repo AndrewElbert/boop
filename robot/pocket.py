@@ -1,4 +1,5 @@
-"""pocket.py - messages from the robot to your phone, with the free app "ntfy" (Android and iPhone, no account).
+"""pocket.py - messages from the robot to your phone, with the free app "ntfy".
+Android and iPhone, no account.
 
     robot phone-alerts          make a private channel and show how to connect the phone
     robot phone-alerts off      switch it off and forget the channel

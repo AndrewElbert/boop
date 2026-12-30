@@ -1,6 +1,6 @@
 """Tests the logbook: notes, questions, sums and chores. No sound, no internet.
 Run: ~/homelab/robot/.venv/bin/python tests/test_logbook.py"""
-import datetime as dt, os, sys, tempfile
+import datetime as dt, os, sys, tempfile, tidy
 from pathlib import Path
 os.environ["ROBOT_SILENT"] = "1"; os.environ["ROBOT_DATA"] = tempfile.mkdtemp(prefix="robot-test-")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))

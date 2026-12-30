@@ -1,6 +1,7 @@
 // device.cpp - see device.h
 #include "device.h"
 
+#include <algorithm>
 #include <cmath>
 
 #include "cJSON.h"
@@ -19,6 +20,16 @@ float level(const int16_t* pcm, int n, int step)                                
     return count ? 10 * log10f(float(sum) / float(count) + 1) - 90.3f : -90;
 }
 float between(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+
+void clocks(const TaskHandle_t (&tasks)[Device::BESIDE], uint32_t (&at)[Device::BESIDE + 1])          // for how many microseconds this task has had the chip so far, and then the others
+{
+    taskYIELD();                                                                // the system only adds it up when it chooses who is next
+    for (int i = 0; i <= Device::BESIDE; i++) {
+        TaskStatus_t t{};
+        if (!i || tasks[i - 1]) vTaskGetInfo(i ? tasks[i - 1] : nullptr, &t, pdFALSE, eReady);
+        at[i] = t.ulRunTimeCounter;
+    }
+}
 }  // namespace
 
 void Device::begin(Body& body, uint32_t seed)
@@ -33,7 +44,6 @@ void Device::begin(Body& body, uint32_t seed)
     lv_display_set_user_data(d, this);
     lv_display_add_event_cb(d, [](lv_event_t* e) { static_cast<Device*>(lv_event_get_user_data(e))->on_cable_ = true; }, LV_EVENT_FLUSH_START, this);
     lv_display_set_flush_wait_cb(d, [](lv_display_t* d) { static_cast<Device*>(lv_display_get_user_data(d))->wait(); });
-    lv_screen_load(lv_obj_create(nullptr));                                     // what was there before stays as it is, only out of sight
     in_ = lv_indev_get_next(nullptr);
     lv_indev_set_mode(in_, LV_INDEV_MODE_EVENT);                                // the same for the finger
     lv_indev_set_group(in_, nullptr);
@@ -97,6 +107,7 @@ void Device::take(const Note& n)
         case HAND: app_.pet(n.on); break;
         case SHAKEN: app_.shake(); break;
         case DARK: app_.dark(n.on); break;
+        case HEARS: app_.life.hears(); break;
         case NEWS: app_.take(n.m), cJSON_Delete(n.m); break;
     }
 }
@@ -142,7 +153,7 @@ float Device::loudness(int64_t now)                                             
 }
 
 // ---------------------------------------------------------------- pictures
-// A strip of 320 x 10 points needs 1.3 ms to the display. Meanwhile LVGL paints the next one. When that is ready first, LVGL would run in circles;
+// A strip of 320 x 20 points needs 2.6 ms to the display. Meanwhile LVGL paints the next one. When that is ready first, LVGL would run in circles;
 // here the others get that time
 void Device::wait()
 {
@@ -167,8 +178,12 @@ int Device::round()
     const int64_t since = last_ ? begin - last_ : 16000;
     const float dt = float(since) / 1e6f;
     last_ = begin, idle_ = 0;
-    { std::lock_guard<std::mutex> hold(lock_); work_.swap(box_); }
+    TaskHandle_t others[BESIDE];
+    uint32_t had[BESIDE + 1], has[BESIDE + 1];
+    { std::lock_guard<std::mutex> hold(lock_); work_.swap(box_); std::copy(beside_, beside_ + BESIDE, others); }
+    clocks(others, had);
     const bool still = photo_;
+    layer(lv_layer_top(), still);                                               // there it is. Otherwise nobody looks at that layer (boop.cpp)
     if (still) app_.whole();                                                    // a page that was only just coming has to be there when the photo goes
     if (!still) for (const Note& n : work_) take(n);
     else for (const Note& n : work_) if (n.kind != FINGER || !n.on) take(n);    // a finger means the photo. That it has gone is for both, or the button under it stays pressed
@@ -195,17 +210,28 @@ int Device::round()
     const int64_t busy = esp_timer_get_time() - begin - idle_;
     const Mode mode = app_.life.mode() != Life::IDLE ? TALK : app_.life.asleep() ? ASLEEP : AWAKE;
     std::lock_guard<std::mutex> hold(lock_);
-    const int64_t least = busy * 100 / tune_.share[mode == TALK ? 1 : app_.moves() ? 2 : 0], step = tune_.step[app_.finger_down ? 1 : mode == ASLEEP ? 2 : 0] * 1000;
-    due_ = begin + (least > step ? least : step);
+    due_ = begin + (app_.hides() ? 0 : tune_.until_next(int(busy), app_.finger_down, mode == TALK, mode == ASLEEP, app_.moves()));     // a new screen is made, and nobody has seen anything of it yet: the picture that begins to show it comes at once
     pace_.pictures++, busy_ += busy, spent_[mode] += since;
-    if (busy > pace_.worst) pace_.worst = int(busy), pace_.page = app_.page();
+    if (busy > pace_.worst) {                                                   // slow because of its own work, or because somebody else had the chip? The two need different repairs
+        clocks(others, has);
+        pace_.worst = int(busy), pace_.page = app_.page(), pace_.own = int(has[0] - had[0]), pace_.thief = -1, pace_.took = 0;
+        for (int i = 0; i < BESIDE; i++)
+            if (const int took = int(has[i + 1] - had[i + 1]); took > pace_.took) pace_.thief = i, pace_.took = took;
+    }
     const int64_t end = esp_timer_get_time();
-    if (touched) {
+    if (int64_t none = 0; touched && app_.hides()) touched_.compare_exchange_strong(none, touched);             // that one also has the answer to the finger
+    else if (touched) {
         const int took = int(end - touched);
         pace_.touches++, answers_ += took;
         if (took > pace_.slowest) pace_.slowest = took;
     }
     return int((due_ - end) / 1000);
+}
+
+void Device::beside(const TaskHandle_t (&tasks)[BESIDE])
+{
+    std::lock_guard<std::mutex> hold(lock_);
+    std::copy(tasks, tasks + BESIDE, beside_);
 }
 
 Device::Pace Device::pace()

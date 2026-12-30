@@ -65,7 +65,7 @@ public:
     Sketch face;
     lv_obj_t *time = nullptr, *late = nullptr, *sky = nullptr, *sky_i = nullptr, *chip = nullptr, *chip_i = nullptr, *chip_t = nullptr, *said = nullptr, *bell = nullptr, *bell_i = nullptr, *corner[2] = {}, *stop = nullptr;
     int chip_go = 0;
-    char chip_was[80] = "";
+    char chip_was[80] = "", hour[16] = "";                                      // what the two clocks should say
     bool nightly = false;                                                       // it sleeps, or somebody woke it in the dark: a big clock
     bool wakes = false, tells = false;                                          // an alarm will ring in the next hours; there is something for the chip
     static constexpr float DEEP = 62;                                           // so far down the blanket and the big clock are out of sight
@@ -79,17 +79,18 @@ public:
     {
         const Look& l = app.look();
         face.make(root, 0, 0, WIDE_PX, HIGH_PX);
-        time = words(root, 12, 7, 90, boop_20, l.quiet);
-        sky = words(root, 218, 7, 66, boop_20, l.quiet, "", RIGHT);
-        sky_i = words(root, 288, 9, 20, icons_20, l.quiet, "", MIDDLE);
+        lv_obj_t* top = pane(root, 0, 0, WIDE_PX, 46);                          // together: LVGL asks everything on the page about every strip, and most strips lie below
+        time = words(top, 12, 7, 66, boop_20, l.quiet);
+        sky = words(top, 218, 7, 66, boop_20, l.quiet, "", RIGHT);
+        sky_i = words(top, 288, 9, 20, icons_20, l.quiet, "", MIDDLE);
         chip = card(root, 60, 199, 200, 34, l.card, 17);
         chip_i = words(chip, 0, 7, 20, icons_20, l.text);
         chip_t = words(chip, 0, 4, 150, boop_20, l.text);
         on_tap(chip, [](void* self, int) { static_cast<FacePage*>(self)->open(); }, this);
         lv_obj_set_ext_click_area(chip, 10);                                    // a finger that lands just beside it does not want to talk
-        for (int i = 0; i < 2; i++) corner[i] = pane(root, i ? 212 : 0, 0, i ? 108 : 100, 46), on_tap(corner[i], [](void* self, int n) { Boop& b = static_cast<FacePage*>(self)->app; b.host->sound("tick"), b.go(PageId(n), 1); }, this, i ? WEATHER : TODAY);      // the clock and the weather open their screens
+        for (int i = 0; i < 2; i++) corner[i] = pane(top, i ? 212 : 0, 0, i ? 108 : 100, 46), on_tap(corner[i], [](void* self, int n) { Boop& b = static_cast<FacePage*>(self)->app; b.host->sound("tick"), b.go(PageId(n), 1); }, this, i ? WEATHER : TODAY);      // the clock and the weather open their screens
         said = lines(root, 12, 186, 296, 2, boop_20, l.text, "", MIDDLE);
-        late = words(root, 0, 198, WIDE_PX, boop_36, l.quiet, "", MIDDLE);
+        late = words(root, 100, 198, 120, boop_36, l.quiet, "", MIDDLE);
         bell_i = words(root, 230, 210, 20, icons_20, l.quiet, ICON_ALARM, MIDDLE);          // at night: when it will wake somebody
         bell = words(root, 254, 207, 62, boop_20, l.quiet);
         stop = pane(root, STOP_X, STOP_Y, STOP_W, STOP_H);                       // see-through: the bars move inside, so all of it is painted with the face
@@ -151,7 +152,10 @@ public:
 
         const Notice* storm = k.trouble(false);
         nightly = asleep || (!light && idle && !words_now && !have);
-        k.time_text(t, sizeof t, k.now, false), set(time, t), set(late, t);
+        const char* const shown = lv_label_get_text(time);
+        const bool at_once = !shown[0] || strcmp(hour, shown);                  // the page is new, or this has waited for a second already: see tick()
+        k.time_text(hour, sizeof hour, k.now, false);
+        if (at_once) set(time, hour), set(late, hour);
         if (app.alone()) set(sky, ""), set(sky_i, ICON_WIFI_OFF);               // the brain is not there
         else if (k.sky.known) setf(sky, "%d°", k.sky.now), set(sky_i, storm ? ICON_WARN : sky_icon(k.sky.code, k.sky.night));
         tint_to(sky_i, storm && !app.alone() ? app.look().tone(tint::ORANGE) : app.look().quiet);
@@ -178,6 +182,7 @@ public:
             if (!ears) { s.skip(6); return; }
             s.box(160, STOP_Y + STOP_H / 2, STOP_W, STOP_H, STOP_H / 2, app.look().card), app.life.draw_ears(s, STOP_X + 44, STOP_Y + STOP_H / 2);
         });
+        if (face.work < 5000) set(time, hour), set(late, hour);                 // a new minute comes in a picture in which there is little else to paint. That is one of the next few
         // the big clock and the alarm lie on the blanket: they come and go with it. Only in the dark they stay when somebody wakes it
         const float below = app.life.sleep.below(), pace = dt * 150;
         if (nightly) low = app.life.asleep() ? fminf(low, below) : fmaxf(0, low - pace);

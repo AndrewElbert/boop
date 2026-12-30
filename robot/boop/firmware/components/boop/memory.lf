@@ -10,3 +10,30 @@ entries:
 archive: libesp_new_jpeg.a
 entries:
     * (boop_from_flash)
+
+# The listener for "Hi, Stack Chan" copies two tables from here to the big memory when he starts, and never looks at the first ones again: 9 kB. (Read in the
+# library's own code: dl_nn_get_sigmoid_table and dl_nn_get_tanh_table take a new piece of memory and copy.) Nobody writes to them, so the flash is good enough
+[scheme:boop_table_from_flash]
+entries:
+    data -> flash_rodata
+
+[mapping:boop_tables]
+archive: libdl_lib.a
+entries:
+    dl_nn_activation (boop_table_from_flash)
+
+# Variables of M5Stack's program and of our part in it that begin as 0: 9 kB. No interrupt that also runs while the flash is being written looks at them, and no
+# wire fetches them by itself. (Espressif does the same with its network libraries: SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY in settings.defaults, 15 kB)
+# Never do that with a library that comes ready-made, such as libstdc++.a: the chip's instruction for "look and write in one step" (S32C1I) does not work in the
+# big memory. What we compile ourselves asks Espressif's functions instead, and they know a way around. A ready-made one does not. build.sh looks after that
+[scheme:boop_to_the_big_memory]
+entries:
+    bss -> extern_ram
+    common -> extern_ram
+
+[mapping:boop_program]
+archive: libmain.a
+entries:
+    if ESP_ALLOW_BSS_SEG_EXTERNAL_MEMORY = y:
+        * (boop_to_the_big_memory)
+        guard (default)

@@ -1,5 +1,5 @@
 """Tests what happens around the shows, with a pretend robot. Silent, no Bluetooth. Run: .venv/bin/python tests/test_director.py"""
-import asyncio, os, sys, tempfile, time
+import asyncio, os, sys, tempfile, tidy, time
 from pathlib import Path
 os.environ.update(ROBOT_SILENT="1", ROBOT_DATA=tempfile.mkdtemp(prefix="robot-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))

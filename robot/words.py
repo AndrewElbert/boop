@@ -80,6 +80,17 @@ def fit(text, limit=1000):
     return cut[:end + 1].strip() if end > limit * 0.5 else cut[:cut.rfind(" ")].strip() + "..."
 
 
+def which_action(said, meanings):
+    """What a tool is to do: (action, warning). meanings: {"read": "show list", "clear": "empty"}, every action with the other words for it, the harmless one first.
+    Never by likeness: "set" was once close enough to "empty", and the shopping list was gone. For a word that nobody knows it is the harmless one, and the
+    warning goes in front of the answer, or the model in the cloud takes a polite answer for a yes."""
+    for w in re.findall(r"[a-z]+", re.sub(r"\b(check|tick|cross)\w*( it)? off\b", "done", str(said).lower())):        # "check" is to look, "check off" is not
+        for name, others in meanings.items():
+            if any(w == k or len(k) > 2 and w.startswith(k[:-1] if k.endswith("e") and len(k) > 4 else k) for k in [name, *others.split()]):
+                return name, ""
+    return next(iter(meanings)), "Nothing was changed: this tool can't do \"%s\", only %s. " % (str(said)[:30], ", ".join(meanings)) if str(said).strip() else ""
+
+
 def closest(word, choices, cutoff=0.55):
     """The best matching choice for what somebody said, or None."""
     word = re.sub(r"[^a-z0-9 ]", " ", str(word).lower()).strip()

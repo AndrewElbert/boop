@@ -1,9 +1,10 @@
-// monitor.swift - Boop, always open on this Mac: a window with the page app/monitor.html, and his eyes in the menu bar, which every other app leaves visible.
+// monitor.swift - Boop, always on this Mac's screen: a widget with the page app/monitor.html, and his eyes in the menu bar, which every other app leaves visible.
 //
 // It knows nothing about his health. The page decides and says what the menu bar shows and when somebody has to be called. The page lies in the app and not in the brain,
 // so it can still speak when the brain is off. app/make_monitor.sh builds it, "robot monitor" opens it, launchd opens it at every login (app/monitor.plist).
 //
-// Nobody closes it by accident, the owner wants it that way: its frame has no buttons, a click on the eyes only shows it, and what makes it vanish or stretches it is undone.
+// A click makes it small or large, on itself or on the eyes. The page says how large, this program keeps it in the corner where a hand has put it.
+// Nobody closes it by accident, the owner wants it that way: it has no buttons for that, and what makes it vanish or stretches it is undone.
 // Away on purpose: right click on the eyes, "Close ...", and type bye. It is back at the next login. For good: robot monitor off.
 import AppKit
 import IOKit.ps
@@ -17,15 +18,36 @@ let given = ProcessInfo.processInfo.environment
 let folder = given["BOOP_FOLDER"] ?? Bundle.main.object(forInfoDictionaryKey: "BoopFolder") as? String ?? NSHomeDirectory() + "/homelab/robot"
 let door = given["BOOP_PORT"] ?? "8095"
 let kept = UserDefaults.standard
+let hiding = given["BOOP_PICTURE"] ?? given["BOOP_TRY"] != nil                      // to try it out: far away from the screen
 
-/// Two quick clicks on any of its edges would stretch it over the whole screen.
-final class Window: NSWindow {
+/// A window without a frame. A hand can take it anywhere and move it; without a move it is a click for the page.
+final class Window: NSPanel {
+    var from: (mouse: NSPoint, place: NSPoint)?, moving = false, moved: () -> Void = {}
+    override var canBecomeKey: Bool { true }
     override func sendEvent(_ e: NSEvent) {
-        let inside = NSRect(x: 8, y: 8, width: frame.width - 16, height: contentLayoutRect.maxY - 8)
-        if [.leftMouseDown, .leftMouseUp].contains(e.type) && e.clickCount > 1 && !inside.contains(e.locationInWindow) { return }
+        let mouse = convertPoint(toScreen: e.locationInWindow)
+        switch e.type {
+        case .leftMouseDown: from = (mouse, frame.origin); moving = false
+        case .leftMouseDragged:
+            guard let f = from else { break }
+            if !moving && hypot(mouse.x - f.mouse.x, mouse.y - f.mouse.y) < 5 { return }
+            moving = true
+            setFrameOrigin(NSPoint(x: f.place.x + mouse.x - f.mouse.x, y: f.place.y + mouse.y - f.mouse.y))
+            return
+        case .leftMouseUp:
+            from = nil
+            guard moving else { break }
+            moving = false                                                      // the page hears that the finger went up far away, so this was no click
+            if let up = NSEvent.mouseEvent(with: .leftMouseUp, location: NSPoint(x: -500, y: -500), modifierFlags: [], timestamp: e.timestamp, windowNumber: windowNumber, context: nil, eventNumber: e.eventNumber, clickCount: 1, pressure: 0) { super.sendEvent(up) }
+            return moved()
+        default: break
+        }
         super.sendEvent(e)
     }
 }
+
+/// The first click counts, also while another app is in front.
+final class Page: WKWebView { override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true } }
 
 /// Boop, a little worried.
 func face() -> NSImage {
@@ -78,8 +100,9 @@ func eyes(_ how: String) -> NSImage {
 }
 
 final class Monitor: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate, WKNavigationDelegate, WKScriptMessageHandler, UNUserNotificationCenterDelegate {
-    var window: NSWindow!, web: WKWebView!, sign: NSStatusItem!
-    var size = NSSize.zero, hand = false, closer: NSButton?                     // as large as a hand made it; is a hand at it; the button that waits for "bye"
+    var window: Window!, web: WKWebView!, sign: NSStatusItem!
+    var size = NSSize(width: 220, height: 56), closer: NSButton?                // as large as the page wants it; the button that waits for "bye"
+    var right = true, top = true, corner = NSPoint.zero                         // the corner that stays where it is when the size changes, and where that is
     var answered = Date(), awake: IOPMAssertionID = 0
     var day = kept.string(forKey: "day") ?? "", saved = Date(), called = ""     // his last 24 hours, for when the brain is off; what somebody was called for
 
@@ -96,27 +119,32 @@ final class Monitor: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
         c.websiteDataStore = .nonPersistent()
         c.userContentController.add(self, name: "monitor")
         c.preferences.inactiveSchedulingPolicy = .none                          // the menu bar has to stay right when another window covers this one
-        let room = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 788)
-        size = NSSize(width: 480, height: min(788, room.height))
-        window = Window(contentRect: NSRect(x: room.maxX - size.width, y: room.maxY - size.height, width: size.width, height: size.height),
-                        styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { window.standardWindowButton(button)?.isHidden = true; window.standardWindowButton(button)?.isEnabled = false }
+        window = Window(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         window.title = "Boop"
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.isMovableByWindowBackground = true
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.hasShadow = true
+        window.hidesOnDeactivate = false
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        window.contentMinSize = NSSize(width: 360, height: 348)
         window.level = kept.bool(forKey: "front") ? .floating : .normal
-        web = WKWebView(frame: window.contentView!.bounds, configuration: c)
+        window.moved = { self.corners(); self.place() }
+        web = Page(frame: window.contentView!.bounds, configuration: c)
         web.autoresizingMask = [.width, .height]
         web.navigationDelegate = self
         web.setValue(false, forKey: "drawsBackground")
-        window.contentView!.addSubview(web)
-        window.setFrameAutosaveName("Boop")                                     // the same place and size as last time
-        if given["BOOP_PICTURE"] ?? given["BOOP_TRY"] != nil { window.setFrameAutosaveName(""); window.setFrame(NSRect(x: -4000, y: 0, width: 480, height: 788), display: false) }
-        size = window.frame.size
+        let round = window.contentView!
+        round.wantsLayer = true
+        round.layer?.cornerRadius = 18
+        round.layer?.cornerCurve = .continuous
+        round.layer?.masksToBounds = true
+        round.addSubview(web)
+        kept.removeObject(forKey: "NSWindow Frame Boop")                        // the place of the large window that was here before
+        let room = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 800)
+        corner = NSPoint(x: room.maxX - 12, y: room.maxY - 12)
+        if let last = kept.array(forKey: "corner") as? [Double], last.count == 4 { corner = NSPoint(x: last[0], y: last[1]); right = last[2] > 0; top = last[3] > 0 }
+        if hiding { corner = NSPoint(x: -4000, y: 800) }
+        place()
         window.delegate = self
         window.orderFrontRegardless()                                           // it is there, but it takes the keyboard from nobody
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(woke), name: NSWorkspace.didWakeNotification, object: nil)
@@ -141,7 +169,7 @@ final class Monitor: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
     // ------------------------------------------------------------------ the page
     func open() {
         let key = ((try? String(contentsOfFile: folder + "/data/remote.key", encoding: .utf8)) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let words = try! JSONSerialization.data(withJSONObject: ["key": key, "port": door, "story": day, "called": called])
+        let words = try! JSONSerialization.data(withJSONObject: ["key": key, "port": door, "story": day, "called": called, "big": kept.bool(forKey: "big") && !hiding])
         let c = web.configuration.userContentController
         c.removeAllUserScripts()
         c.addUserScript(WKUserScript(source: "window.boop = " + String(decoding: words, as: UTF8.self), injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -161,6 +189,7 @@ final class Monitor: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
         if Date().timeIntervalSince(answered) > 75 { open() }
         web.evaluateJavaScript("window.alive ? alive() : 0") { value, _ in if (value as? NSNumber)?.boolValue == true { self.answered = Date() } }
         if !window.isVisible { window.orderFrontRegardless() }                  // whatever it was
+        if !window.moving { place() }                                           // a screen that is gone took its place with it
         stay()
     }
 
@@ -168,27 +197,39 @@ final class Monitor: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
     func applicationDidHide(_ note: Notification) { NSApp.unhideWithoutActivation() }                               // "Hide Others" in another app
     func windowShouldClose(_ w: NSWindow) -> Bool { false }
     func windowShouldZoom(_ w: NSWindow, toFrame f: NSRect) -> Bool { false }
-
-    /// Only a hand on its edge changes its size. macOS stretches a window that touches the menu bar over the whole screen, and calls that a hand as well: so ask the mouse.
-    func windowWillStartLiveResize(_ note: Notification) { hand = NSEvent.pressedMouseButtons & 1 == 1 }
-    func windowDidEndLiveResize(_ note: Notification) { if hand { size = window.frame.size }; hand = false; windowDidResize(note) }
     func windowDidResize(_ note: Notification) {
-        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(home), object: nil)
-        if !hand && window.frame.size != size { perform(#selector(home), with: nil, afterDelay: 0.5) }
+        NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(place), object: nil)
+        if window.frame.size != size { perform(#selector(place), with: nil, afterDelay: 0.5) }
     }
 
-    /// Back to the right edge of its screen, as large as it was.
-    @objc func home() {
-        guard let room = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
-        let s = NSSize(width: min(size.width, room.width), height: min(size.height, room.height))
-        window.setFrame(NSRect(x: room.maxX - s.width, y: room.maxY - s.height, width: s.width, height: s.height), display: true)
+    /// A hand has moved it: the corner closest to a corner of the screen is the one that stays from now on.
+    func corners() {
+        let f = window.frame, room = (window.screen ?? NSScreen.main)?.visibleFrame ?? f
+        right = f.midX > room.midX; top = f.midY > room.midY
+        corner = NSPoint(x: right ? f.maxX : f.minX, y: top ? f.maxY : f.minY)
+        keep()
+    }
+
+    func keep() { if !hiding { kept.set([Double(corner.x), Double(corner.y), right ? 1 : 0, top ? 1 : 0], forKey: "corner") } }
+
+    /// Into its corner, as large as the page wants it, and never over an edge of the screen.
+    @objc func place() {
+        var f = NSRect(x: right ? corner.x - size.width : corner.x, y: top ? corner.y - size.height : corner.y, width: size.width, height: size.height)
+        let screens = NSScreen.screens.map { $0.visibleFrame }, area = { (r: NSRect) -> CGFloat in let i = r.intersection(f); return i.width * i.height }
+        if !hiding, let room = screens.max(by: { area($0) < area($1) }) {
+            f.origin.x = max(room.minX + 4, min(f.minX, room.maxX - 4 - f.width))
+            f.origin.y = max(room.minY + 4, min(f.minY, room.maxY - 4 - f.height))
+        }
+        guard window.frame != f else { return }
+        window.setFrame(f, display: true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.window.invalidateShadow() }
     }
 
     /// The only way out: three letters.
     func question() -> NSAlert {
         let a = NSAlert(), field = NSTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
         a.icon = face()
-        a.messageText = "Close Boop's window?"
+        a.messageText = "Close Boop's widget?"
         a.informativeText = "Then nobody tells you when he needs you. It comes back at the next login, or with: robot monitor\n\nTo close it, type bye."
         a.addButton(withTitle: "Keep it open").keyEquivalent = "\u{1b}"
         closer = a.addButton(withTitle: "Close it")
@@ -222,11 +263,11 @@ final class Monitor: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
                 NSApp.postEvent(NSEvent.mouseEvent(with: t, location: NSPoint(x: x, y: y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: n, clickCount: n, pressure: 1)!, atStart: false)
             }
         }
-        let first = window.frame.size
         let all: [(String, () -> Void)] = [
             ("Command W", { key("w", 13) }), ("Command Q", { key("q", 12) }), ("Command M", { key("m", 46) }), ("Command H", { key("h", 4) }), ("Escape", { key("\u{1b}", 53, []) }),
             ("the red button", { self.window.performClose(nil) }), ("the yellow button", { self.window.performMiniaturize(nil) }), ("the green button", { self.window.performZoom(nil) }),
-            ("zoom", { self.window.zoom(nil) }), ("two clicks at the top", { twice(240, first.height - 8) }), ("two clicks on its left edge", { twice(1, 400) }), ("a click on the eyes", { self.pressed() }),
+            ("zoom", { self.window.zoom(nil) }), ("two clicks on it", { twice(100, 30) }), ("two clicks on its left edge", { twice(1, 30) }), ("a click on the eyes", { self.pressed() }),
+            ("pushed out of its corner", { self.window.setFrameOrigin(NSPoint(x: -9000, y: 0)); self.look() }),
             ("stretched by macOS", { self.window.setFrame(NSScreen.main!.visibleFrame, display: true, animate: true) }), ("hidden by another app", { NSApp.hide(nil) }), ("gone for no reason", { self.window.orderOut(nil); self.look() })]
         var wrong = 0
         func next(_ i: Int) {
@@ -241,9 +282,19 @@ final class Monitor: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
                 print("\(shut && closer!.isEnabled ? "ok   " : "WRONG") the way out opens only for the word\n\(wrong == 0 ? "ALL GOOD" : "\(wrong) WRONG")")
                 exit(wrong == 0 ? 0 : 1)
             }
+            if i == all.count - 1 {                                                         // a hand moves it: it goes along, and that is no click
+                let was = window.frame
+                for (t, x) in [(NSEvent.EventType.leftMouseDown, 100), (.leftMouseDragged, 103), (.leftMouseDragged, 130), (.leftMouseUp, 100)] {
+                    window.sendEvent(NSEvent.mouseEvent(with: t, location: NSPoint(x: x, y: 30), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 9, clickCount: 1, pressure: 1)!)
+                }
+                let good = window.frame.minX == was.minX + 30 && window.frame.size == was.size && !right
+                if !good { wrong += 1 }
+                print("\(good ? "ok   " : "WRONG") a hand moves it")
+                right = true; top = true; corner = NSPoint(x: -4000, y: 800); place()
+            }
             all[i].1()
             DispatchQueue.main.asyncAfter(deadline: .now() + (all[i].0.hasPrefix("stretched") ? 1.6 : 0.8)) {
-                let good = self.window.isVisible && !self.window.isMiniaturized && !NSApp.isHidden && self.window.frame.size == first
+                let good = self.window.isVisible && !self.window.isMiniaturized && !NSApp.isHidden && self.window.frame.size == self.size && self.window.frame.maxX == -4000 && self.window.frame.maxY == 800
                 if !good { wrong += 1 }
                 print("\(good ? "ok   " : "WRONG") \(all[i].0)\(good ? "" : ": visible \(self.window.isVisible), \(self.window.frame)")")
                 next(i + 1)
@@ -259,6 +310,11 @@ final class Monitor: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
 
     func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
         guard let d = m.body as? [String: Any] else { return }
+        if let s = d["size"] as? [Double], s.count == 2, (100...600).contains(s[0]), (40...800).contains(s[1]) {
+            size = NSSize(width: s[0], height: s[1])
+            if !hiding { kept.set(d["big"] as? Bool ?? false, forKey: "big") }
+            place()
+        }
         if let how = d["sign"] as? String { show(sign: how, word: d["word"] as? String ?? "", tip: d["tip"] as? String ?? "") }
         if d["start"] != nil { run("start", "--no-stage") }
         if d["numbers"] != nil { run("health", "page") }
@@ -290,7 +346,7 @@ final class Monitor: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
     }
 
     func userNotificationCenter(_ c: UNUserNotificationCenter, willPresent n: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) { done([.banner, .list]) }
-    func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) { show(); done() }
+    func userNotificationCenter(_ c: UNUserNotificationCenter, didReceive r: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) { show(); if !kept.bool(forKey: "big") { turn() }; done() }
 
     // ------------------------------------------------------------------ the menu bar
     func show(sign how: String, word: String, tip: String) {
@@ -302,7 +358,7 @@ final class Monitor: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
 
     @objc func pressed() {
         let e = NSApp.currentEvent
-        guard e?.type == .rightMouseUp || e?.modifierFlags.contains(.control) == true else { return show() }
+        guard e?.type == .rightMouseUp || e?.modifierFlags.contains(.control) == true else { show(); return turn() }
         let menu = NSMenu()
         for (title, action, on) in [("Stay in front", #selector(front), kept.bool(forKey: "front")), ("Keep the screen on", #selector(light), kept.bool(forKey: "light")), ("All numbers", #selector(numbers), false)] {
             let i = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
@@ -316,11 +372,11 @@ final class Monitor: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFi
         sign.menu = nil                                                         // or the next left click would open the menu, too
     }
 
-    @objc func show() {
-        if let room = window.screen?.visibleFrame, room.intersection(window.frame).width > window.frame.width / 2 {} else if given["BOOP_TRY"] == nil { home() }           // pushed out of sight
-        if given["BOOP_QUIET"] == nil { NSApp.activate(ignoringOtherApps: true) }
-        window.makeKeyAndOrderFront(nil)
-    }
+    /// It takes the keyboard from nobody.
+    @objc func show() { place(); window.orderFrontRegardless() }
+
+    /// Small or large: the page knows how.
+    func turn() { web.evaluateJavaScript("window.toggle && toggle()") { _, _ in } }
 
     @objc func numbers() { run("health", "page") }
     @objc func front() { kept.set(!kept.bool(forKey: "front"), forKey: "front"); window.level = kept.bool(forKey: "front") ? .floating : .normal }

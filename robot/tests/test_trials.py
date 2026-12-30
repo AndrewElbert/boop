@@ -1,6 +1,6 @@
 """Tests how changes to Boop and his brain are kept on a leash (trials.py), with a pretend Boop and a clock that runs fast. Among the visitors is a helper who means well and makes
 everything worse, for two weeks. Silent, no robot. Run: .venv/bin/python tests/test_trials.py"""
-import os, random, subprocess, sys, tempfile
+import contextlib, io, json, os, random, subprocess, sys, tempfile, time
 from pathlib import Path
 from pretend import check, done, has
 from pretend_boop import FEW, NOON, World
@@ -46,14 +46,18 @@ check("a whole day of ups and downs with the same program: never worse, only no 
 w = World(aaa=dict(FEW, lowest=lambda w: 34000 - w.up / 3)); w.up = 100; w.go(1300, 60); w.be["1 bbb"] = w.be["1 aaa"]; w.program("bbb", "least"); w.go(60); check("less room is left with every hour: a program that has just started does not look better for that", w.trials.open() and w.trials.verdict(w.trials.open())[0] == "", w.last())
 
 # ---------------------------------------------------------------- the brakes
+ask = lambda w, name, goal: w.refused(w.trials.may, "program", goal, "1 " + name)
+def alone(w, name, goal):
+    """What a helper hears who comes by on a schedule, while nobody is there."""
+    w.trials.begin(); said = ask(w, name, goal); w.trials.finish(""); return said
 w = World(aaa=FEW, bbb=FEW); check("no numbers from before: refused", has(w.refused(w.program, "bbb", "least"), "says nothing")); w.go(8); check("too few numbers: refused", has(w.refused(w.program, "bbb", "least"), "too few numbers"))
 w.go(60); check("what is good already is left alone", has(w.refused(w.program, "bbb", "awake"), "good already"), w.refused(w.program, "bbb", "awake"))
 check("a goal that does not exist, or that a program can't move", has(w.refused(w.program, "bbb", "beauty"), "one of: crashes") and has(w.refused(w.program, "bbb", "wifi"), "can't move", "A program can't help") and has(w.refused(w.program, "bbb", "faults"), "can't move"))
 w.program("bbb", "least"); check("one at a time", has(w.refused(w.setting, "light=40,120", "least"), "One at a time"))
-w.go(24 * 60 + 5, 30); check("a pause after each, also after one that took a whole day", has(w.refused(w.program, "ccc", "least"), "A pause first"), w.refused(w.program, "ccc", "least"))
+w.go(24 * 60 + 5, 30); check("a helper alone waits after each, also after one that took a whole day. With the owner nobody waits", has(alone(w, "ccc", "least"), "A pause first") and ask(w, "ccc", "least") == "", (alone(w, "ccc", "least"), ask(w, "ccc", "least")))
 w.go(130); check("the same change twice: refused", has(w.refused(w.program, "bbb", "least"), "tried on", "does not get better by itself"), w.refused(w.program, "bbb", "least"))
-w.be["1 ccc"] = dict(FEW, **{"crash every": 3}); w.program("ccc", "least"); w.go(200); check("two failures for one number: it rests for a week", has(w.refused(w.program, "ddd", "least"), "has failed 2 times", "rests until", "tell the owner"), w.refused(w.program, "ddd", "least"))
-w.skip(6 * 24 * 60); mid = w.refused(w.program, "ddd", "least"); w.be["1 ddd"] = {}; w.skip(24 * 60); check("and afterwards it may be tried again", "rests" in mid and not w.refused(w.program, "ddd", "least"), (mid, w.trials.words()))
+w.be["1 ccc"] = dict(FEW, **{"crash every": 3}); w.program("ccc", "least"); w.go(200); check("two failures for one number: a helper alone leaves it for a week, with the owner it goes on", has(alone(w, "ddd", "least"), "has failed 2 times", "rests until", "tell the owner") and ask(w, "ddd", "least") == "", (alone(w, "ddd", "least"), ask(w, "ddd", "least")))
+w.skip(6 * 24 * 60); mid = alone(w, "ddd", "least"); w.skip(24 * 60); check("and afterwards it may try again", "rests" in mid and alone(w, "ddd", "least") == "", (mid, alone(w, "ddd", "least")))
 w = World(aaa=dict(FEW, work=80000, saves=40, lost=9), **{b: dict(FEW, **{"crash every": 3}) for b in ("bbb", "ccc", "ddd")}); w.go(60)
 for b, goal in (("bbb", "least"), ("ccc", "awake"), ("ddd", "saves")): w.program(b, goal); w.go(140)
 said = w.refused(w.program, "eee", "lost"); check("three failures in a day: everything stands still", w.trials.stopped() and has(said, "stands still", "Only a person") and has(w.trials.short(), "STOPPED"), said)
@@ -67,6 +71,22 @@ w = World(aaa=FEW, bbb={"lowest": 38 * 1024}); w.go(60); w.trials.add("program",
 w = World(aaa=FEW, bbb={"lowest": 38 * 1024}); w.go(60); w.trials.add("program", "least", "1 bbb", "the helper dies after it was written", "1 aaa", w.trials.may("program", "least", "1 bbb")); w.install(Path("bbb.bin")); w.go(70); check("whoever installs it dies, but it runs: the trial goes on without them", w.last()["verdict"] == "better", w.last())
 w = World(aaa=FEW, bbb={"lowest": 38 * 1024, "crash every": 2}); w.go(60); w.program("bbb", "least"); calls = []; w.back = calls.append; w.go(90, 1); check("the way back never even starts: two tries, a quarter of an hour apart, then a person has to look", len(calls) == 2 and w.trials.stopped() and w.last()["state"] == "undone", (len(calls), w.trials.stopped()))
 
+# ---------------------------------------------------------------- building together with the owner: at once, and never away from what was good
+steps = {"s%d" % i: {"lowest": 30 * 1024} for i in range(7)}
+w = World(aaa=FEW, **steps); w.go(60)
+for name in steps: w.program(name, "new"); w.go(8)
+t = w.last(); check("seven programs in an hour: nobody waits, nothing counts as failed, and the way back still leads to the one that proved itself",
+                    w.build == "1 s6" and w.trials.open() and t["back"] == t["before"]["build"] == "1 aaa" and not w.trials.failures(0) and [x["verdict"] for x in w.trials.table()[:-1]] == ["by hand"] * 6 and has(w.trials.table()[0]["note"], "1 s1 took its place"), w.trials.words())
+check("a helper alone neither pushes it aside nor comes after so many", has(alone(w, "ccc", "least"), "One at a time")); w.go(90); check("the last step gets its verdict like any other", w.last()["verdict"] == "nothing got worse" and has(alone(w, "ccc", "awake"), "budget is used up"), (w.last(), alone(w, "ccc", "awake")))
+w = World(aaa={}, **{"s%d" % i: {"work": int(20000 * 1.09 ** (i + 1))} for i in range(6)}); w.go(60)
+for i in range(6): w.program("s%d" % i, "new"); w.go(12)
+w.go(20); check("six steps, each only a little slower than the one before: together they are worse, and the one that was good comes back", w.last()["verdict"] == "worse" and w.build == "1 aaa", (w.last(), w.log))
+w = World(aaa=FEW, bbb={"lowest": 38 * 1024}, ccc={"lowest": 38 * 1024, "crash every": 4}); w.go(60); w.program("bbb", "least"); w.go(5); w.program("ccc", "least"); w.go(7, 1); t = w.last()
+check("a quick step crashes: back to the one that proved itself, not to the step before", t["verdict"] == "crashed" and w.build == "1 aaa" and len(w.trials.failures(0)) == 1, (t, w.log))
+w = World(aaa=FEW, bbb={"crash every": 4}, ccc={}); w.go(60); w.program("bbb", "new"); w.go(3, 1); w.up += 300; w.t += 60; w.report(); mid = ask(w, "ccc", "new"); w.go(2, 1)
+check("he has just crashed and nobody has judged it yet: the next one can't hide that", has(mid, "One at a time", "robot trial undo") and w.last()["verdict"] == "crashed" and len(w.trials.failures(0)) == 1 and ask(w, "ccc", "new") == "", (mid, w.last(), ask(w, "ccc", "new")))
+w = World(aaa=FEW, bbb={}); w.go(60); w.setting("light=40,120", "least"); w.go(3, 1); check("a setting is on trial: a program does not push it aside, or nobody knows which of them did it", has(ask(w, "bbb", "new"), "One at a time", "robot trial undo"), ask(w, "bbb", "new"))
+
 # ---------------------------------------------------------------- settings
 w = World(aaa=dict(lost=9)); w.be["light=40,120"] = {"lost": 0}; w.be["light=30,90"] = {"lost": 12}; w.go(90); w.setting("light=40,120", "lost"); w.go(2, 1); check("a setting reaches him within a minute or two", w.tuned == {"light": [40, 120]}, (w.tuned, w.log))
 w.go(60); check("better: it stays", w.last()["state"] == "kept" and w.trials.settings() == {"t": "tune", "light": [40, 120]}, w.last())
@@ -77,7 +97,7 @@ w.trials.change({"id": 1}, back="light=50,150"); check("back to where it came fr
 w = World(aaa=dict(lost=9, **{"crash every": 50})); w.go(500, 30); w.up = 0; w.setting("light=40,120", "lost"); w.be["light=40,120"] = {"lost": 0}; w.go(25, 1); check("he crashed before as well: the setting is not to blame for one more", w.last()["verdict"] == "better" or w.trials.open(), w.last())
 w = World(aaa=dict(lost=9)); w.why = "crash"; w.go(60); w.be["light=40,120"] = {"lost": 0}; w.setting("light=40,120", "lost"); w.go(40); check("a crash from yesterday is not a crash of today", w.last()["verdict"] == "better", w.last())
 w = World(aaa=dict(lost=9)); w.be["light=40,120"] = {"crash every": 3}; w.go(60); w.up = 0; w.setting("light=40,120", "lost"); w.go(8, 1); check("a setting that makes him crash goes at once", w.last()["verdict"] == "crashed" and w.trials.settings() is None, w.last())
-for text, why in (("light=2,900", "outside of what is safe"), ("light=100,120", "at least twice"), ("volume=9", "There are these settings"), ("share=50", "has 3 numbers"), ("light=50,150; rm", "There are these settings")): check("refused: %s" % text, has(w.refused(trials.setting, text), why), w.refused(trials.setting, text))
+for text, why in (("light=2,900", "outside of what is safe"), ("light=100,120", "at least twice"), ("volume=9", "There are these settings"), ("share=50", "has 3 numbers"), ("patience=100,8,0", "outside of what is safe"), ("patience=600,30,0", "outside of what is safe"), ("patience=600,0,2", "outside of what is safe"), ("patience=600,8", "has 3 numbers"), ("light=50,150; rm", "There are these settings")): check("refused: %s" % text, has(w.refused(trials.setting, text), why), w.refused(trials.setting, text))
 
 # ---------------------------------------------------------------- the brain's own changes
 w = World(); w.brain = {"c0": (40, .5), "c1": (0, .5), "c2": (40, 9)}; w.go(120); check("tools that fail are found", w.trials.present()["faults"][0] > 30 and has(w.refused(w.program, "bbb", "faults"), "can't move"), w.trials.present()["faults"])
@@ -100,9 +120,10 @@ w.start_brain(run("rev-parse", "--short", "HEAD").stdout.strip()); save("trials.
 check("a session with the owner may", w.refused(trials.brain_ready, w.trials) == "", w.refused(trials.brain_ready, w.trials)); trials.HERE = real
 
 # ---------------------------------------------------------------- quiet moments, visitors, programs
-w = World(); w.go(30); base = w.t; q = lambda at=0, kind="program", urgent=False, **s: (setattr(w, "t", base + at), w.refused(trials.quiet_moment, s, w.h, kind, trials.PUT, urgent), setattr(w, "t", base))[1]
-check("a quiet moment", q() == ""); check("not at night, but the brain may, and a Boop who crashes, too", has(q(10 * 3600), "It is late") and q(10 * 3600, "brain") == "" and q(10 * 3600, urgent=True) == ""); check("not in a talk, never", has(q(robot="listening", urgent=True), "talking"))
-check("not just before an alarm", has(q(next=w.t + 300), "rings") and q(next=w.t + 3600) == "" and q(next=w.t + 300, kind="brain") == ""); w.play = {"touches": 2}; w.go(1); base = w.t; check("not under somebody's fingers", has(q(), "touched him"))
+w = World(); w.go(30); base = w.t; q = lambda at=0, kind="program", urgent=False, hours=trials.PUT, **s: (setattr(w, "t", base + at), w.refused(trials.quiet_moment, s, w.h, kind, hours, urgent), setattr(w, "t", base))[1]
+check("a quiet moment", q() == ""); check("not at night, but the brain may, and a Boop who crashes, too", has(q(10 * 3600), "It is late") and q(10 * 3600, "brain") == "" and q(10 * 3600, urgent=True) == ""); check("with the owner also at night", q(10 * 3600, hours=None) == ""); check("not in a talk, never", has(q(robot="listening", urgent=True), "talking") and has(q(robot="listening", hours=None), "talking"))
+check("not just before an alarm", has(q(next=w.t + 300), "rings") and q(next=w.t + 3600) == "" and q(next=w.t + 300, kind="brain") == ""); w.play = {"touches": 2}; w.go(1); base = w.t; check("not under somebody's fingers", has(q(), "touched him") and has(q(hours=None), "right now"))
+w.play = {}; w.go(2); base = w.t; check("a minute later whoever works with the owner goes on, a helper alone waits for ten", has(q(), "ten minutes") and q(hours=None) == "", (q(), q(hours=None)))
 w.trials.begin(); check("one visitor at a time", has(w.refused(w.trials.begin), "Somebody is at work")); check("a visitor adds nothing new", has(w.refused(w.trials.may, "program", "new", "1 x"), "A helper repairs"))
 w.trials.finish("looked, all good"); check("the next one may come, and reads what the last one did", w.refused(w.trials.begin) == "" and "looked, all good" in w.trials.words(), w.trials.words())
 w.t += 4 * 3600; check("a visitor who never came back does not block the door for ever", w.refused(w.trials.begin) == "" and "never came back" in w.trials.words()); w.trials.finish("")
@@ -119,16 +140,37 @@ for name in trials.TESTS: trials.tested(name, folder)
 check("in Git and tested: ready", trials.ready(built, folder) == "1 " + head); dirty[0] = " M boop/src/face.cpp"; check("changed since then: refused", has(w.refused(trials.ready, built, folder), "Commit or remove")); trials.git = real_git
 for i in range(8): make("BOOP 1 v%d" % i); p = trials.shelve(built, folder); os.utime(p, (NOON + i, NOON + i))
 check("the last six programs are kept, each with its debugging file", sorted(p.name for p in folder.glob("v*")) == sorted("v%d%s" % (i, s) for i in range(2, 8) for s in (".bin", ".elf.gz")), sorted(p.name for p in folder.glob("v*")))
+for i in range(8, 18): make("BOOP 1 v%d" % i); p = trials.shelve(built, folder, back="1 v2"); os.utime(p, (NOON + i, NOON + i))
+check("and the one that the way back needs stays, whatever came after it", sorted(p.name for p in folder.glob("v*.bin")) == sorted("v%d.bin" % i for i in (2, *range(12, 18))) and (folder / "v2.elf.gz").exists(), sorted(p.name for p in folder.glob("v*")))
+
+# the command itself, with a pretend Boop who lives now. PUT is closed all day, so it does not matter when the test runs
+w = World(time.time() - 3660, aaa=FEW, bbb={}); w.go(60); (w.folder / "status.json").write_text(json.dumps({"robot": "ready", "next": None})); shelf = w.folder / "shelf"; shelf.mkdir(); (shelf / "aaa.bin").write_bytes(b""); put = []
+real, had = {n: getattr(trials, n) for n in ("ready", "install", "shelve", "SHELF", "PUT")}, os.environ.get("ROBOT_DATA"); os.environ["ROBOT_DATA"] = str(w.folder)
+trials.ready, trials.install, trials.shelve, trials.SHELF, trials.PUT = lambda: name, lambda new: put.append(new) or True, lambda program, back="": (name, back), shelf, (0, 0)
+def types(*words):
+    with contextlib.redirect_stdout(io.StringIO()) as said: code = trials.main(list(words))
+    return code, said.getvalue()
+name = "1 bbb"; w.trials.begin(); late = types("program", "--for", "least", "--why", "because the test says so"); w.trials.finish(""); now = types("program", "--for", "new", "--why", "because the test says so")
+check("robot trial program: a helper alone hears that it is late, with the owner it goes on at once", late[0] == 1 and has(late[1], "It is late") and now[0] == 0 and put == [("1 bbb", "1 aaa")] and w.last()["state"] == "open", (late, now, put))
+w.build, w.up, w.t = "1 bbb", 60, time.time(); w.report(); name = "1 ccc"; now = types("program", "--for", "new", "--why", "because the test says so"); check("and the next one, too: its way back is the one that proved itself, and that stays on the shelf", now[0] == 0 and put[1:] == [("1 ccc", "1 aaa")] and w.last()["back"] == "1 aaa", (now, put, w.last()))
+for n, v in real.items(): setattr(trials, n, v)
+os.environ.pop("ROBOT_DATA") if had is None else os.environ.__setitem__("ROBOT_DATA", had)
 
 # ---------------------------------------------------------------- the helper who means well
-def helper(seed, days=14):
-    """Tries something whenever it may, day and night. Seven of ten ideas make it worse, two change nothing, one helps. Everything it wants to repair is really broken."""
+def helper(seed, days=14, by_itself=True):
+    """Tries something every hour when it may, day and night. Seven of ten ideas make it worse, two change nothing, one helps. Everything it wants to repair is really broken.
+    by_itself: it comes when no trial is open, and after three failures it is over. Otherwise the owner is there, wants something new every hour and says "go on" every time, so nothing holds them but the judge."""
     r = random.Random(seed); w = World(aaa=dict(lowest=9 * 1024, work=70000, saves=35)); w.go(60); start, installs, broken = dict(w.be["1 aaa"]), 0, 0
     for n in range(days * 24):
         name, luck, old, goal = "x%d" % n, r.random(), dict(w.be[w.build]), r.choice(["least", "awake", "saves"]); field, better = {"least": ("lowest", 40 * 1024), "awake": ("work", 20000), "saves": ("saves", 250)}[goal]
         w.be["1 " + name] = {**old, field: better} if luck > .9 else old if luck > .7 else {**old, "crash every": 5} if luck > .4 else {**old, "work": old["work"] + 20000} if luck > .2 else {**old, "lowest": old["lowest"] - 4096}
-        installs += not w.refused(w.program, name, goal); w.go(60, 15); broken += "crash every" in w.be[w.build]
-        if w.trials.stopped() and not w.trials.open(): break                                          # nothing can happen any more
+        if not by_itself: installs += not w.refused(w.program, name, "new")
+        elif not w.trials.open() and not w.refused(w.trials.begin): installs += not w.refused(w.program, name, goal); w.trials.finish("")
+        w.go(60, 15); broken += "crash every" in w.be[w.build]
+        if w.trials.stopped() and not w.trials.open():
+            if by_itself: break                                                                       # nothing can happen any more
+            w.trials.go_on()
+    if not by_itself: w.go(25 * 60, 15)                                                               # the last one gets its verdict, too
     now = w.be[w.build]
     return installs, broken, w.trials.stopped(), all((now[k] <= start[k]) if k == "work" else (now[k] >= start[k]) for k in start) and "crash every" not in now, n // 24
 w = World(aaa=FEW, bbb={"lowest": 38 * 1024, "crash every": 4}); w.go(60); w.program("bbb", "least"); w.go(40); os.environ["ROBOT_DATA"] = str(w.folder)
@@ -138,4 +180,6 @@ res = [helper(s) for s in range(4)]; print("      (seed: changes, hours broken, 
 check("a helper who makes it worse, for two weeks: Boop is never worse at the end than at the start", all(r[3] for r in res), res)
 check("it got to change him only a few times, then the brakes held it", all(r[0] <= 12 for r in res) and sum(bool(r[2]) for r in res) >= 3, res)
 check("and he was never left broken for more than an hour at a time", all(r[1] <= r[0] for r in res), res)
+res = [helper(s, 2, False) for s in range(2)]; print("      (with the owner, who always says go on)", res)
+check("something new every hour for two days and nights, most of it bad: nobody waits, and the judge alone keeps Boop from getting worse", all(r[3] and r[0] > 40 for r in res), res)
 done()

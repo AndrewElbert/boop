@@ -34,6 +34,9 @@ PLAIN = {                                                   # what each number m
     "wifi": "How well he hears the router. Closer to zero is better.",
     "drops": "So often his own line to this Mac broke.",
     "cloud": "So often the line to the cloud broke. Often that is the cloud itself.",
+    "holes": "So often his voice broke off in the middle of a sentence, for every minute he spoke.",
+    "reply": "From your last word to his first one: his line, the cloud that thinks, and the tools on this Mac.",
+    "call": "After his name: so long until the cloud is there. He listens from the first moment anyway.",
     "faults": "So many of his tools (weather, trains, timers ...) had to give up.",
     "slow": "The slowest tenth of these tools.",
     "errors": "Errors that the brain wrote into its log.",
@@ -48,6 +51,7 @@ CURVES = (                                                  # name, title, what 
     ("flow", "Pictures per second", "more is smoother", "", None, "sum(json_extract(data, '$.pictures')) * 1.0 / nullif(sum(json_extract(data, '$.seconds')), 0)"),
     ("stutter", "Slowest picture", "in every minute", "ms", "worst", "max(case when json_extract(data, '$.up') > 100 then json_extract(data, '$.worst') end) / 1000.0"),
     ("finger", "Answer to a finger", "only when somebody touches him", "ms", "touch", "sum(json_extract(data, '$.answer') * json_extract(data, '$.touches')) / 1000.0 / nullif(sum(json_extract(data, '$.touches')), 0)"),
+    ("voice", "Holes in his voice", "only when he talks", "a minute", "holes", "sum(json_extract(data, '$.talk.holes')) * 60000.0 / nullif(sum(json_extract(data, '$.talk.spoke')), 0)"),
     ("wifi", "Wi-Fi", "closer to zero is better", "dBm", "wifi", "avg(json_extract(data, '$.wifi'))"),
     ("battery", "Battery", "", "%", None, "min(json_extract(data, '$.battery'))"),
 )

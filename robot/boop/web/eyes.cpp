@@ -47,7 +47,7 @@ struct Eyes {
         lv_area_t box, seen;
         lv_obj_get_coords(o, &box);
         if (lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN) || !common(seen, box, clip)) return;
-        if (lv_obj_check_type(o, &lv_label_class)) { label(o, box, clip, paper); return; }
+        if (lv_obj_has_class(o, &lv_label_class)) { label(o, box, clip, paper); return; }
         if (lv_obj_get_style_bg_opa(o, LV_PART_MAIN) > LV_OPA_50) {
             paper = color(lv_obj_get_style_bg_color(o, LV_PART_MAIN));
             int left = 0;                                                       // what lies completely under it cannot be seen any more

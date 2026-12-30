@@ -7,3 +7,42 @@ CONFIG_LV_USE_CUSTOM_MALLOC=y
 CONFIG_LV_OBJ_STYLE_CACHE=y
 # a "?" for letters that a font does not have would be a box in the middle of a sentence
 CONFIG_LV_USE_FONT_PLACEHOLDER=n
+
+# --- his voice ---
+# His words come over a WebSocket (TCP), where nothing gets lost. Over MQTT+UDP M5Stack counted 678 lost packets of 1,304 on this model, and "words cut out".
+# Price: 5.9 kB of the small memory all day, for two more sound buffers in each direction
+CONFIG_STACKCHAN_AI_AUDIO_TRIAL=y
+# one line in the log for every reply: how much came, how often the loudspeaker had to wait and for how long
+CONFIG_STACKCHAN_AI_AUDIO_METRICS=y
+
+# --- the network under it ---
+# M5Stack's numbers come from a chip without the big memory: six packets for the whole robot. Six small packets with speech that wait for their turn filled that up,
+# and from then on he heard nothing at all: lwIP throws away what comes next without a word, and the other side only sends it again after half a second or more.
+# Now a waiting packet lies in the big memory (it does from 128 bytes on; M5Stack: 13 kB more left at the tightest moment, and TLS never ran out again) ...
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=128
+# ... so there may be many: 64 for one connection (4 bytes each in the small memory), and enough for all of them together (32 bytes each there, and only while they wait)
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=64
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=96
+CONFIG_LWIP_TCPIP_RECVMBOX_SIZE=64
+CONFIG_LWIP_UDP_RECVMBOX_SIZE=32
+# what the other side may send ahead: about 3 seconds of speech. Not more: 64 packets have to be fuller than this, so that TCP says "wait" before anything is thrown away
+CONFIG_LWIP_TCP_WND_DEFAULT=8640
+# One lost packet: keep everything that came after it (0 = all, like Espressif does it when packets lie in the big memory; it was 4 packets) and tell the other side what is here
+CONFIG_LWIP_TCP_OOSEQ_MAX_PBUFS=0
+CONFIG_LWIP_TCP_SACK_OUT=y
+# lwIP's clock for "send it again" and for late confirmations. A lost last packet goes out again after 0.8 s on average, not after 1.7 s (counted with lwIP's own rule, 250 ms there and back)
+CONFIG_LWIP_TCP_TMR_INTERVAL=100
+# The ticket of the last visit: the next line to the same server opens with one way there and back less, and no certificate has to be checked. Measured from the Mac: 230 ms
+# instead of 684. It lies in the big memory, and robot/quick_line.cc uses it
+CONFIG_ESP_TLS_CLIENT_SESSION_TICKETS=y
+
+# --- room in the small, fast memory (see also components/boop/memory.lf) ---
+# Bluetooth keeps 18 kB of code in there all day, and only the app DANCE and M5Stack's set-up ever use it. From the flash it is a little slower
+CONFIG_BT_CTRL_RUN_IN_FLASH_ONLY=y
+# The variables of the network libraries go to the big memory: 15 kB. The part of the Wi-Fi that also runs while the flash is being written does not look at them
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+# What only a flash chip with eight wires needs: 2.8 kB for nothing. Boop's has four, and on the other pins hang his display and his loudspeaker
+CONFIG_SPI_FLASH_SUPPORT_MXIC_OPI_CHIP=n
+# The camera's driver keeps two strips of a picture in there all day, for a photo now and then. Of itself it takes the most that it may: 30 kB. Half of that is 12 rows in a strip, and 1.8 ms
+# until its place is needed again. The task that fetches it is the second most important one on the chip
+CONFIG_CAM_CTRL_DVP_DMA_BUFFER_SIZE=16384

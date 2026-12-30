@@ -92,20 +92,19 @@ void Face::step(float seconds)
 {
     time_ = fmodf(time_ + seconds, LAP);
     seconds = hold(seconds, 0, 0.1f);
-    for (float left = seconds; left > 0; left -= 0.008f) {
-        const float dt = left < 0.008f ? left : 0.008f;
-        for (int i = 0; i < PARTS; i++) {
-            float k = 170, c = 18;                                              // the usual spring: quick, with a small bounce
-            if (i <= OPEN_R || i == LOOK_X || i == LOOK_Y || i == CROSS) k = 420, c = 34;
-            else if (i == OPEN) k = 520, c = 40;
-            else if (i == HEARTS || i == GLASSES || i == WEAR || i == DIZZY) k = 210, c = 16;
-            else if (i == BLUSH || i == DOTS || i == ANGER || i == SWEAT || i == BROWS) k = 80, c = 18;
+    for (int i = 0; i < PARTS; i++) {
+        if (now[i] == want[i] && speed_[i] == 0) continue;                      // most of them rest
+        float k = 170, c = 18;                                                  // the usual spring: quick, with a small bounce
+        if (i <= OPEN_R || i == LOOK_X || i == LOOK_Y || i == CROSS) k = 420, c = 34;
+        else if (i == OPEN) k = 520, c = 40;
+        else if (i == HEARTS || i == GLASSES || i == WEAR || i == DIZZY) k = 210, c = 16;
+        else if (i == BLUSH || i == DOTS || i == ANGER || i == SWEAT || i == BROWS) k = 80, c = 18;
+        for (float left = seconds; left > 0; left -= 0.008f) {
+            const float dt = left < 0.008f ? left : 0.008f;
             speed_[i] += ((want[i] - now[i]) * k - speed_[i] * c) * dt;
             now[i] += speed_[i] * dt;
         }
-    }
-    for (int i = 0; i < PARTS; i++) {                                           // a spring never quite arrives; nobody sees the rest, but it would repaint the eyes for two more seconds
-        const float seen = i == SHIFT_X || i == SHIFT_Y ? 0.04f : 0.003f;
+        const float seen = i == SHIFT_X || i == SHIFT_Y ? 0.04f : 0.003f;       // a spring never quite arrives; nobody sees the rest, but it would repaint the eyes for two more seconds
         if (fabsf(now[i] - want[i]) < seen && fabsf(speed_[i]) < seen * 12) now[i] = want[i], speed_[i] = 0;
     }
     for (auto& b : bits_) {
@@ -159,7 +158,8 @@ void Face::draw(Scene& s, float x, float y, float scale, bool small) const
     } else s.skip(9);
     if (hat != NO_HAT) hat_front(s); else s.skip(8);
 
-    for (int i = 0; i < 3; i++) {                                               // three dots while it thinks
+    if (now[DOTS] < 0.01f) s.skip(3);
+    else for (int i = 0; i < 3; i++) {                                          // three dots while it thinks
         const float wave = sinf(time_ * 5 - i * 0.9f) * 0.5f + 0.5f, k = hold(now[DOTS] * 1.6f - i * 0.3f, 0, 1);
         s.fade(k * (0.45f + 0.55f * wave));
         s.oval(EYE_OUT - 6 + i * 17, EYE_TOP + 2 - i * 8 - wave * 4, (7 + i * 2.4f) * k, (7 + i * 2.4f) * k, l.line);
@@ -252,11 +252,12 @@ void Face::mouth(Scene& s) const
     const Look& l = *look;
     const float x = now[LOOK_X] * 8, y = MOUTH_Y + now[LOOK_Y] * 6, half = 17 * hold(now[WIDE], 0.2f, 2), smile = now[SMILE];
     const float open = hold(now[OPEN] > talk ? now[OPEN] : talk, 0, 1.3f), deep = 6 + half * 0.42f;
+    const float cat = now[CAT] * 7, wave = now[WAVE] * 3.4f, sway = wave != 0 ? sinf(time_ * 5) : 0;          // a sine costs the chip up to 1500 steps, so only for those who see it
     constexpr int N = 13;
     Point up[N * 2];
     for (int i = 0; i < N; i++) {
         const float t = sinf((i / float(N - 1) - 0.5f) * PI), arch = 1 - t * t;
-        const float line = smile * deep * (arch - 0.5f) + now[CAT] * 7 * (fabsf(sinf(t * PI)) - 0.4f) + now[WAVE] * 3.4f * sinf(t * PI * 2.5f + sinf(time_ * 5)) - now[SKEW] * t * 6;
+        const float line = smile * deep * (arch - 0.5f) + (cat != 0 ? cat * (fabsf(sinf(t * PI)) - 0.4f) : 0) + (wave != 0 ? wave * sinf(t * PI * 2.5f + sway) : 0) - now[SKEW] * t * 6;
         const float gap = open * 34 * sqrtf(arch);
         up[i] = {x + t * half, y + line - gap * 0.25f};
         up[N * 2 - 1 - i] = {x + t * half, y + line + gap * 0.75f};
@@ -269,7 +270,7 @@ void Face::mouth(Scene& s) const
         s.fade(0.35f), s.line(p, 2, 2.4f, 0xA02848), s.fade(1);
     } else s.skip(2);
     if (open > 0.05f) {
-        const int in = s.shape(up, N * 2, 1, MOUTH_INK);
+        const int in = s.under(up, N * 2, width - 1, MOUTH_INK);
         const float gap = open * 34;
         if (gap > 9) s.oval(x, y + smile * deep * 0.5f + gap * 0.78f, half * 1.25f, gap * 0.7f, TONGUE_INK, in); else s.skip(1);
         s.edge(up, N * 2, width - 1, l.line);

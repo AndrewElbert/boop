@@ -19,8 +19,8 @@
 #   robot preview     open Boop's new face and screens in the browser, to try them out
 #   robot calendar    connect your calendar, so the robot knows your day
 #   robot phone-alerts    let the robot send messages to your phone
-#   robot log         the last things that happened
-#   robot test        all tests, about a minute. robot test quiet: without the one that opens the loudspeaker. robot test times day: only these
+#   robot log         the last things that happened. robot log cable 60: what his own program writes, live, for 60 seconds. Nothing private is in it
+#   robot test        all tests, about two minutes. robot test quiet: without the one that opens the loudspeaker. robot test times day: only these
 #   robot quotes      compare every morning quote with the old book it comes from
 #   robot map FILE    the parts of a program with their lines, so nobody has to read all of it. Without FILE: what every file is for
 #   robot safe-to-commit    does anything private stand in the files that Git would take?
@@ -126,18 +126,21 @@ case "${1:-}" in
     phone-alerts) "$python" "$here/pocket.py" "${2:-}" ;;
     quotes) "$python" "$here/quotes.py" ;;
     safe-to-commit) "$python" "$here/no_secrets.py" "${2:-}" ;;
-    log) tail -n "${2:-20}" "$HOME/homelab/logs/robot.log" ;;
+    log)
+        if [ "${2:-}" = cable ]; then "$python" "$here/nerve.py" "$here/data/live.sock" "${3:-60}"
+        else tail -n "${2:-20}" "$HOME/homelab/logs/robot.log"; fi ;;
     map) exec "$python" -I "$here/map.py" "${@:2}" ;;
     test)
-        out="$(mktemp -d)"; bad=0; not=nothing; only=; sum=0; begin=$(date +%s)
+        out="$(mktemp -d /tmp/boop.XXXXXX)"; export TMPDIR="$out"        # whatever a test leaves lies in here, and goes away with it. A short path, or no socket fits in
+        bad=0; not=nothing; only=; sum=0; begin=$(date +%s)
         for w in "${@:2}"; do if [ "$w" = quiet ]; then not='test_audio\.py$'; else only="$only|test_$w"; fi; done
         only="${only#|}"; list="$(ls "$here"/tests/test_*.py | grep -E "${only:-.}")"
         [ -n "$list" ] || { echo "There is no such test. There are: $(ls "$here"/tests/test_*.py | sed 's/.*test_//; s/\.py//' | tr '\n' ' ')"; exit 1; }
         # low priority, and never all at once: that makes the Mac crawl. Two tests mostly wait, so they run beside the others; the long ones come first
         some() { nice -n 10 xargs -P "$1" -I{} sh -c 's=$(date +%s); "$1" "$2" > "$3/$(basename "$2")" 2>&1; echo $? $(($(date +%s) - s)) > "$3/$(basename "$2").code"' _ "$python" {} "$out"; }
-        waits='test_(powers|nerve)\.py$'; long='test_(sound|remote|audio|director|stage|link)\.py$'
+        waits='test_(powers|nerve)\.py$'; long='voice panel remote trials wild monitor director link places audio sound'
         echo "$list" | grep -E "$waits" | some 2 &
-        { for t in sound remote audio director stage link; do echo "$list" | grep "/test_$t\.py$"; done; echo "$list" | grep -vE "$waits|$long"; } | grep -v "$not" | some 3
+        { for t in $long; do echo "$list" | grep "/test_$t\.py$"; done; echo "$list" | grep -vE "$waits|test_(${long// /|})\.py$"; } | grep -v "$not" | some 3
         wait
         for t in $list; do
             b="$(basename "$t")"

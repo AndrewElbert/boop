@@ -1,5 +1,5 @@
 """Tests what is read from the robot's cable, with made-up log lines. No robot needed. Run: .venv/bin/python tests/test_nerve.py"""
-import asyncio, logging, os, pty, sys, tempfile, time
+import asyncio, json, logging, os, pty, sys, tempfile, tidy, time
 from pathlib import Path
 os.environ["ROBOT_SILENT"] = "1"; os.environ["ROBOT_DATA"] = tempfile.mkdtemp(prefix="robot-test-")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -52,7 +52,24 @@ async def cable():
     stop.set(); await asyncio.wait_for(task, 3)
 
 
+WATCHDOG = """E (132955) task_wdt: Task watchdog got triggered. The following tasks/users did not reset the watchdog in time:
+E (132955) task_wdt:  - IDLE0 (CPU 0)
+E (132955) task_wdt: Tasks currently running:
+E (132955) task_wdt: CPU 0: audio_input
+E (132955) task_wdt: CPU 1: taskLVGL
+task_wdt: the first half of the chip looked 9800 ms ago. Percent of the half second before that: nobody 0, audio_input 99, main 0, wifi 1, tiT 0, esp_timer 0, line 0, sounds 0
+I (132955) Websocket: token=verysecretthing
+Rebooting..."""
+
+
 async def main():
+    n, seen = nerve.Nerve(), []
+    n.listeners.append(lambda k, t: seen.append((k, t)))
+    for line in WATCHDOG.splitlines():
+        n.line(line)
+    told = [t for k, t in seen if k == "trouble"]
+    check("the watchdog's last words are kept, with the names: who waited in vain, and who had the chip", len(told) == 7 and any("IDLE0" in t for t in told) and any("CPU 0: audio_input" in t for t in told) and any("audio_input 99" in t for t in told), told)
+    check("  and nothing else of that moment", not any("secret" in t for _, t in seen), seen)
     n, seen = nerve.Nerve(), []
     n.listeners.append(lambda k, t: seen.append((k, t)))
     for line in LOG.splitlines():
@@ -130,6 +147,17 @@ async def main():
     reader, writer = await asyncio.open_unix_connection(str(f.path)); await asyncio.sleep(0.05)
     f.send("said", "hello"); line = await asyncio.wait_for(reader.readline(), 2)
     check("the live feed works and is private", b"hello" in line and oct(os.stat(f.path).st_mode)[-3:] == "600", line)
+    n.deep = f.cable; n.line("I (900) AudioService: Codec output on"); f.send("said", "again"); line = await asyncio.wait_for(reader.readline(), 2)
+    check("  nobody gets the lines of his program who has not asked for them", b"again" in line, line)
+    writer.write(b"cable\n"); await asyncio.sleep(0.05); got = []
+    for raw in ("\x1b[0;32mI (901) AudioService: Codec output on\x1b[0m", "I (902) wifi:connected with MyHomeNet, aid = 3", "I (903) WifiStation: Found AP: MyHomeNet, BSSID: 11:22:33:44:55:66, RSSI: -41, Channel: 10", "I (904) Application: >> my secret plan",
+                "I (905) esp_netif_handlers: sta ip: 10.20.30.40", "I (906) WS: Connecting to wss://some.where/v1/ at 10.20.30.40 with key " + "aB3" * 9, "I (907) Application: << Robin is here", 'W (908) MCP: {"name":"weather","place":"My Town"}',
+                "I (909) StateMachine: State: listening -> speaking", "I (910) SsidManager: MyHomeNet", "W (911) AFE: Ringbuffer of AFE(FEED) is full, Please use fetch() to read data"):
+        n.line(raw)
+    f.send("said", "end")
+    while (m := json.loads(await asyncio.wait_for(reader.readline(), 2)))["text"] != "end": got += [m["text"]] if m["kind"] == "cable" else []
+    check("  who asks gets them, without names, addresses, keys and words", got == ["I (901) AudioService: Codec output on", "I (904) Application: >> (14 letters)", "I (906) WS: Connecting to (address) at (address) with key (key)", "I (907) Application: << (13 letters)",
+          "W (908) MCP: {(text):(text),(text):(text)}", "I (909) StateMachine: State: listening -> speaking", "W (911) AFE: Ringbuffer of AFE(FEED) is full, Please use fetch() to read data"], got)
     stop.set(); await asyncio.wait_for(task, 3)
     print("ALL GOOD" if not bad else "%d WRONG" % bad)
 asyncio.run(main())

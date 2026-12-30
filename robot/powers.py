@@ -41,7 +41,7 @@ from clock import parse_when
 from memory import Memory, person_name
 from soul import SECRETS, ask_beep, level_of
 from store import HERE, ZONE
-from words import Deck, closest, fit, spoken
+from words import Deck, closest, fit, spoken, which_action
 
 log = logging.getLogger("powers")
 CONTENT = Path(__file__).resolve().parent / "content"
@@ -133,6 +133,9 @@ class Powers:
         self.pulse = {}                                           # how Boop's own program feels, once a minute (remote.py)
         self.with_beep, self.later = collections.deque(maxlen=6), ""
         self.listeners = []                                       # functions told about every call: (name, arguments, answer, seconds)
+        self.ahead, self.ahead_at = None, -1e9                    # the job that fetches before anybody asks, and when it began for the last time
+        self.town = None, -1e9                                    # the town somewhere else that they asked about last, and when
+        self.nerve.listeners.append(self._wakes)
         self.tools = {n: m for n, m in inspect.getmembers(self, inspect.ismethod) if hasattr(m, "power")}
         self.decks = {}
 
@@ -214,6 +217,25 @@ class Powers:
             except Exception:
                 log.exception("listener failed")
         return text
+
+    # ---------------------------------------------------------------- before anybody asks
+    def _wakes(self, kind, text):
+        """He wakes up or listens again: a question comes in a few seconds. What people ask most is fetched while they still speak. At most every 30 seconds: that is
+        four questions a minute to the MBTA, which allows twenty, and the answers serve Boop's own screens, too."""
+        if (kind == "woke" or kind == "state" and text in ("connecting", "listening")) and time.monotonic() - self.ahead_at > 30:
+            try:
+                self.ahead = asyncio.get_running_loop().create_task(self.fetch_ahead())       # held: Python forgets a job that nobody holds on to
+                self.ahead_at = time.monotonic()
+            except RuntimeError:                                  # no loop, so nobody is there who could ask
+                pass
+
+    async def fetch_ahead(self):
+        """The weather at home and in the town they asked about last (for a day), warnings, their own trains and the news about them: into web.py's memory, where weather, trains, hello and my_day look first."""
+        web.EARLY.set(True)                                       # only inside this job: what is older than half of its time is renewed now
+        now, home, own = self.store.now(), self.settings.get("home"), self.settings.get("stops")
+        towns = [t for t in (home, self.town[0] if time.monotonic() - self.town[1] < 86400 else None) if t]
+        await asyncio.gather(*(job for t in towns for job in (web.forecast(t), outlook.warnings(t, now))),
+                             *([mbta.wall(self.settings, now), mbta.alerts(list(dict.fromkeys(e["route"] for e in own)), now)] if own else []), return_exceptions=True)
 
     # ---------------------------------------------------------------- small helpers
     def deck(self, name, items):
@@ -482,10 +504,10 @@ class Powers:
         times = [dt.datetime.fromisoformat(t).replace(tzinfo=now.tzinfo) + shift for t in row]
         return next((t for t in times if t > now and ("tomorrow" not in low or t.date() > now.date())), times[-1]).isoformat(timespec="seconds")
 
-    @power("List, cancel, snooze or stop reminders, alarms, timers and things you watch for. Use stop when something is ringing.",
-           action="list, cancel, snooze or stop.", which="Which one, in their words. Empty for the only one; all for all of them.", minutes="For snooze: how many minutes.")
+    @power("List, cancel, snooze or stop reminders, alarms, timers and things you watch for. stop is only for what rings right now, cancel for all others.",
+           action="list, cancel, snooze or stop.", which="Which one, in their words. Empty for the only one; all timers, all alarms or all reminders; all for everything.", minutes="For snooze: how many minutes.")
     async def reminders(self, action: str = "list", which: str = "", minutes: int = 10) -> str:
-        action = closest(action, ["list", "cancel", "delete", "remove", "snooze", "stop", "read", "show"], 0.5) or "list"
+        action, warning = which_action(action, {"list": "read show check what get", "cancel": "delete remove clear erase forget drop", "snooze": "later postpone", "stop": "off end silence quiet dismiss finish done mute"})
         if action == "snooze":
             made = self.clock.snooze(max(1, min(180, minutes)))
             return "Snoozed: %s." % "; ".join(self.clock.label(i) for i in made) if made else "Nothing rang just now, so there is nothing to snooze."
@@ -493,9 +515,14 @@ class Powers:
             was = self.clock.stop()
             if was:
                 return "It is quiet now: %s." % "; ".join(i["what"] for i in was)
-            action = "cancel" if which else "list"
+            action = "cancel" if which else "stop"
         ahead = self.clock.waiting()
-        if action in ("cancel", "delete", "remove"):
+        if action == "stop":                                            # nothing rings. The cloud also says stop for "cancel the timer": once Boop said "Timer cancelled!", and it still ran
+            timers = [i for i in ahead if i["kind"] == "timer"]
+            if not timers:
+                return "Nothing is ringing, and nothing was cancelled. %s" % ("Say that. Still waiting: %s." % "; ".join(self.clock.label(i) for i in ahead[:8]) if ahead else "No reminders, alarms or timers are waiting.")
+            action, which = "cancel", "timer"
+        if action == "cancel":
             hits = self.clock.find(which)
             if not hits:
                 return "I found no reminder like that. These are waiting: %s." % "; ".join(self.clock.label(i) for i in ahead[:6]) if ahead else "There is nothing to cancel."
@@ -503,7 +530,9 @@ class Powers:
                 return "Ask which one they mean: %s." % "; ".join(self.clock.label(i) for i in hits[:6])
             self.clock.cancel(hits)
             return "Cancelled: %s." % "; ".join(i["what"] for i in hits[:8])
-        return "Waiting: %s." % "; ".join(self.clock.label(i) for i in ahead[:8]) if ahead else "Nothing is waiting. No reminders, alarms or timers."
+        if warning:
+            warning += "For another time: cancel it, then remind. "
+        return warning + ("Waiting: %s." % "; ".join(self.clock.label(i) for i in ahead[:8]) if ahead else "Nothing is waiting. No reminders, alarms or timers.")
 
     @power("The shopping list, a to-do list or any other list people want to keep.", action="add, remove, read or clear.", items="What to add or remove, with commas.", name="shopping, to-do, packing, ... Default: shopping.")
     async def lists(self, action: str = "read", items: str = "", name: str = "shopping") -> str:
@@ -513,15 +542,15 @@ class Powers:
         name = {"grocery": "shopping", "groceries": "shopping", "todo": "to-do", "to do": "to-do", "tasks": "to-do"}.get(name, name)
         name = closest(name, book, 0.8) or name
         have, things = book.get(name, []), split_items(items)
-        action = closest(action, ["add", "put", "remove", "delete", "read", "show", "clear", "empty", "done", "names"], 0.5) or "read"
-        if action in ("add", "put"):
+        action, warning = which_action(action, {"read": "list show check what get names", "add": "put save new create insert append write", "remove": "delete done off take cross complete finish bought got drop", "clear": "empty reset wipe"})
+        if action == "add":
             if not things:
                 return "Ask what to put on the %s list." % name
             new = [t for t in things if t.lower() not in {h.lower() for h in have}]
             book[name] = (have + new)[:100]
             self.store.save("lists")
             return "Added %s to the %s list. It has %d things now. Confirm shortly." % (", ".join(new) or "nothing new", name, len(book[name]))
-        if action in ("remove", "delete", "done"):
+        if action == "remove":
             gone = []
             for t in things:
                 hit = closest(t, have, 0.7)
@@ -531,7 +560,7 @@ class Powers:
             book[name] = have
             self.store.save("lists")
             return "Took off: %s. %d left." % (", ".join(gone), len(have)) if gone else "That is not on the %s list." % name
-        if action in ("clear", "empty"):
+        if action == "clear":
             self.store.doc("old_lists", {})[name] = have
             self.store.save("old_lists")
             book[name] = []
@@ -539,27 +568,28 @@ class Powers:
             return "The %s list is empty now. It had %d things." % (name, len(have))
         if not have:
             others = [k for k, v in book.items() if v]
-            return "The %s list is empty.%s" % (name, " There are other lists: %s." % ", ".join(others) if others else "")
-        return "The %s list has %d things: %s." % (name, len(have), ", ".join(have[:40]))
+            return warning + "The %s list is empty.%s" % (name, " There are other lists: %s." % ", ".join(others) if others else "")
+        return warning + "The %s list has %d things: %s." % (name, len(have), ", ".join(have[:40]))
 
     @power("A logbook of what people did, and chores that come back. Use it when somebody says that they did something regular (took a pill, watered the plants, spent money, ran), and for: did I ... today? when did we last ...? how much did I spend this month? what chores are due?",
            action="did (write it down), ask, every (a chore that comes back), due (which chores are due) or undo.", what="What it is about, in a few words: took my pills, water the plants, groceries.",
            amount="Only if they said one: 45 dollars, 3 miles.", when="For did: when it was, if not now. For ask: today, this week, this month or empty.", days="For every: after how many days again. 0 takes the chore off.", who="Who did it, if you know.")
     async def logbook(self, action: str = "ask", what: str = "", amount: str = "", when: str = "", days: int = -1, who: str = "") -> str:
-        book, action = self.logbook_, closest(action, ["did", "add", "done", "log", "ask", "check", "last", "every", "plan", "due", "undo", "remove"], 0.6) or "ask"
-        if action in ("did", "add", "done", "log"):
+        book = self.logbook_
+        action, warning = which_action(action, {"ask": "check last when show read list", "did": "add done log write note mark complete save", "every": "plan repeat", "due": "", "undo": "remove delete cancel forget"})
+        if action == "did":
             self.done("logbook")
             return book.did(what, amount, when, person_name(who) if who else self.person())
-        if action in ("undo", "remove"):
+        if action == "undo":
             return book.every(what, 0) if what and book.chore(what) else book.undo()
-        if action in ("every", "plan") and what and days >= 0:
+        if action == "every" and what and days >= 0:
             return book.every(what, min(days, 1000))
-        if action in ("every", "plan"):
+        if action == "every":
             return "Ask after how many days it has to be done again." if what else book.plan()
         if action == "due":
             due = book.due()
             return ("Due now: %s." % "; ".join(t for _, t in due[:8]) if due else "Nothing is due.") + " " + book.plan()
-        return book.ask(what, when)
+        return warning + book.ask(what, when)
 
     async def _net_speed(self):
         """macOS measures it itself, against Apple's servers, in nine seconds."""
@@ -646,11 +676,13 @@ class Powers:
             place = ""
         if not place and not home:
             return "You don't know the town yet. Ask which town they are in, then call weather again with place and is_home true."
-        spot = await web.find_place(place) if place else home
+        spot = await web.find_place(place, home) if place else home
         doubt = " There are towns with that name in %s too. You used the one in %s: say the state, and ask if it is right. If not, call weather again with town and state." % (
             ", ".join(spot["others"][:4]), spot["region"]) if place and spot.get("others") and not (home and home["name"] == spot["name"]) else ""
-        if home and place and home["name"].lower() == spot["name"].lower() and spot.get("others"):
+        if home and place and home["name"].lower() == spot["name"].lower() and (spot.get("others") or spot["region"] == home.get("region")):
             spot = home
+        if spot is not home:
+            self.town = spot, time.monotonic()                    # next time it is here before they have asked
         if place and is_home and not doubt:
             self.settings["home"] = spot
             self.store.save("settings")
@@ -677,7 +709,7 @@ class Powers:
             return ""
         return await mbta.brief(self.settings, self.store.now())
 
-    @power("Boston's trains and buses (the T, the MBTA), live: when the next ones come at their own stops or at any station, and alerts about delays and closures. Call it EVERY time somebody asks about trains, the subway, the T, or the Orange, Green, Red or Blue Line. Never guess these.",
+    @power("Boston's trains and buses (the T, the MBTA), live: when the next ones come at their own stops or at any station, and alerts about delays and closures. Call it EVERY time somebody asks about trains, the subway, the T, or the Orange, Green, Red or Blue Line. Never guess these. \"The next trade\", \"trait\" or \"tray\" is a train that was misheard: call it, don't ask back.",
            seconds=14, what="next (the next trains), last (the last train home at night), trip (how to get somewhere, how long it takes, when to leave to be there in time), alerts (delays, closures, planned work), save (one of their own stops, or how long they walk to it) or remove (a stop).",
            line="Such as orange, green, red, commuter rail, bus 39. Empty for all of theirs.", station="Where they get on. For last: where they will be that night. Empty for their own stops.",
            toward="Where they want to go, or the direction: a station, the last stop, inbound, north. Empty for every direction.", walk="Only to save how many minutes they walk, such as: 6, or: Davis 6, Porter 9.", by="For trip: when they want to be there, such as 7 pm. For last: which night, such as Saturday or New Year's Eve.")

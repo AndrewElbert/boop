@@ -1,4 +1,4 @@
-"""quotes.py - are the morning quotes real? It compares every one, word by word, with the old book it comes from.
+"""quotes.py - are the morning quotes real? Every word is compared with the book.
 
     .venv/bin/python quotes.py           (or: robot quotes)
 

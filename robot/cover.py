@@ -1,4 +1,5 @@
-"""cover.py - the picture of an album, small enough for Boop's screen (96 x 96 points, two bytes each) and for the phone page (a little JPEG).
+"""cover.py - the picture of an album, small enough for his screen and the phone page.
+96 x 96 points, two bytes each, and a little JPEG.
 
 Nothing had to be installed for this: macOS brings a picture tool of its own, called sips.
 """

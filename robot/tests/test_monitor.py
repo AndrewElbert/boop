@@ -4,7 +4,7 @@ import datetime as dt
 import re
 import time
 from pretend import brain, check, done
-from pretend_boop import FEW, NOON, World
+from pretend_boop import FEW, NOON, World, talk
 import monitor
 import trials
 
@@ -105,6 +105,9 @@ w.go(12); p = part(w, "line"); check("his line broke three times", p["word"] == 
 for _ in range(4): w.go(2); w.h.note("line", "off", None, False); w.go(1); w.h.note("line", "on")
 p = part(w, "line"); check("seven times is a struggle", p["feel"] == "His connection dropped 7 times in the last hour." and says(w)["two"] == "Struggling" and says(w)["why"] == p["feel"], p)
 w.go(12); check("which is over ten minutes after the last one", says(w)["two"] == "Works fine", says(w))
+w = old(); w.play = {"talk": talk(holes=1)}; w.go(20); w.play = {}; w.go(20); p = part(w, "line"); check("strong Wi-Fi, but a choppy voice: people hear that, so it says so", p["word"] == "voice breaks up" and p["level"] == "bad" and p["but"] == "But his voice broke off 20 times today."
+      and p["then"] == "The last time was at %s." % at(w.t - 20 * 60) and says(w)["two"] == "Works fine", p)
+w = old(); w.play = {"talk": talk()}; w.go(20); check("his voice is whole: no word about it", part(w, "line")["word"] == "strong", part(w, "line"))
 w = old(); w.h.note("line", "off", None, False); w.h.note("brain", "stop"); w.go(1); check("when we restart the brain, that is no broken line", monitor.drops(w.h, w.t) == [], monitor.drops(w.h, w.t))
 w = old(aaa=FEW, bbb={"lowest": 38 * 1024}, ccc=FEW); t = w.t; w.build = "1 bbb"; w.go(60); w.build = "1 ccc"; b = w.t; w.go(30); p = part(w, "memory"); check("a version in between was good: since then, not since yesterday", abs(p["since"] - b) < 200, (p, at(b)))
 w = old(aaa=FEW, bbb=FEW); w.build = "1 bbb"; w.go(60); p = part(w, "memory"); check("it was no better before: then since that time", w.t - p["since"] > 20 * 3600, (p, at(p["since"])))
@@ -127,7 +130,7 @@ w = old(aaa=FEW, bbb={"lowest": 33 * 1024}); w.program("bbb", "least"); w.go(20)
 check("on trial", c["title"].startswith("New version on trial since ") and c["lines"][0] == "More free memory: 9 kB before, 33 now. 25 is enough." and re.fullmatch(r"Too early to say\. Answer by .* tomorrow at the latest\.", c["lines"][1]), c)
 w.go(60); c = monitor.repairs(w.trials); check("kept", c["title"].startswith("New version kept at ") and c["lines"] == ["More free memory: 9 kB before, 33 now. 25 is enough.", "The test said: better. This version stays."], c)
 w = old(aaa=FEW, bbb={"lowest": 38 * 1024, "crash every": 4}); w.program("bbb", "least"); w.go(40); c = monitor.repairs(w.trials)
-check("taken back", c["title"].startswith("New version taken back at ") and c["lines"][0] == "The test said: crashed. The old version runs again." and re.fullmatch(r"Next version after .*\. Failed tries: 1 of 3\.", c["lines"][1]), c)
+check("taken back", c["title"].startswith("New version taken back at ") and c["lines"][0] == "The test said: crashed. The old version runs again." and c["lines"][1] == "Failed tries: 1 of 3.", c)
 last = w.trials.table("state = 'undone'")[-1]; w.trials.change(last, note=last["note"] + "; " + trials.WRONG); c = monitor.repairs(w.trials)
 check("the test was wrong: the words say it, the count stays", c["lines"][0] == "The test said: crashed, but the test was wrong." and c["lines"][1].endswith("Failed tries: 1 of 3.") and len(w.trials.failures(w.t - 86400)) == 1, c)
 

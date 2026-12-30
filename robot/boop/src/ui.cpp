@@ -4,85 +4,104 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
+#include <utility>
+
+#include "src/core/lv_obj_class_private.h"                                      // how LVGL describes a kind of thing. It has no other way to make one
+#include "src/core/lv_obj_private.h"                                            // see layer()
 
 namespace boop {
 
+// ---------------------------------------------------------------- our kinds of things
+// For every strip of the screen LVGL asks every thing six times what it wants to draw there: before, now, after, and the same once more on top of its children. A
+// plain one of LVGL's looks through its styles each time, for a background, a border, a blur and a scroll bar. Ours have less to say: a card and a text draw once,
+// a pane never, and only what scrolls is one of LVGL's own
+static bool draws(lv_event_t* e) { const lv_event_code_t c = lv_event_get_code(e); return c >= LV_EVENT_DRAW_MAIN_BEGIN && c <= LV_EVENT_DRAW_POST_END; }
+
+static lv_obj_class_t kind_of(const lv_obj_class_t& base, void (*event)(const lv_obj_class_t*, lv_event_t*))
+{
+    lv_obj_class_t c = {};
+    c.base_class = &base, c.event_cb = event;
+    return c;
+}
+
+static void once(const lv_obj_class_t* me, lv_event_t* e) { if (!draws(e) || lv_event_get_code(e) == LV_EVENT_DRAW_MAIN) lv_obj_event_base(me, e); }
+static void never(const lv_obj_class_t* me, lv_event_t* e)
+{
+    if (lv_event_get_code(e) == LV_EVENT_COVER_CHECK) lv_event_set_cover_res(e, LV_COVER_RES_NOT_COVER);
+    else if (!draws(e)) lv_obj_event_base(me, e);
+}
+static const lv_obj_class_t CARD = kind_of(lv_obj_class, once), TEXT = kind_of(lv_label_class, once), PANE = kind_of(lv_obj_class, never);
+
+static lv_obj_t* make(const lv_obj_class_t& kind, lv_obj_t* parent)
+{
+    lv_obj_t* o = lv_obj_class_create_obj(&kind, parent);
+    lv_obj_class_init_obj(o);
+    return o;
+}
+
 // ---------------------------------------------------------------- Sketch
 long Sketch::painted = 0, Sketch::looked = 0;
-int Sketch::fullest = 0;
+int Sketch::fullest = 0, Sketch::most = WIDE_PX * HIGH_PX / 4;
 
-Scene& Sketch::desk()
+Scene*& Sketch::desk()
 {
     static Scene* scene = new Scene;
-    return *scene;
+    return scene;
 }
+
+const lv_obj_class_t Sketch::KIND = kind_of(lv_obj_class, [](const lv_obj_class_t* me, lv_event_t* e) {
+    if (lv_event_get_code(e) == LV_EVENT_DRAW_MAIN) static_cast<Sketch*>(lv_obj_get_user_data(lv_event_get_target_obj(e)))->paint(lv_event_get_layer(e));
+    else if (!draws(e) && lv_event_get_code(e) != LV_EVENT_COVER_CHECK) lv_obj_event_base(me, e);           // "does it cover what is under it?" No answer means yes
+});
 
 void Sketch::make(lv_obj_t* parent, int x, int y, int w, int h)
 {
     off();
     w_ = w, h_ = h;
-    px_ = static_cast<uint16_t*>(malloc(size_t(w) * h * 2 + 8));
     scene_ = new Scene;
     scene_->begin(w, h, 0);
-    due_[0] = {0, 0, w, h}, n_ = 1;                                             // nothing is painted yet
-    obj_ = lv_canvas_create(parent);
-    lv_canvas_set_buffer(obj_, px_, w, h, LV_COLOR_FORMAT_RGB565);
-    lv_obj_set_pos(obj_, x, y);
-    lv_obj_remove_flag(obj_, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(obj_, [](lv_event_t* e) { static_cast<Sketch*>(lv_event_get_user_data(e))->paint(lv_event_get_layer(e)->_clip_area); }, LV_EVENT_DRAW_MAIN_BEGIN, this);
+    obj_ = boop::make(KIND, parent);
+    lv_obj_set_user_data(obj_, this);
+    lv_obj_set_pos(obj_, x, y), lv_obj_set_size(obj_, w, h);
+    lv_obj_remove_flag(obj_, lv_obj_flag_t(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
 }
 
 void Sketch::off()
 {
-    if (obj_) lv_obj_delete(obj_);                                              // first the LVGL object: it still points at the pixels
-    free(px_);
+    if (obj_) lv_obj_delete(obj_);
     delete scene_;
-    px_ = nullptr, scene_ = nullptr, obj_ = nullptr;
+    scene_ = nullptr, obj_ = nullptr;
 }
 
 void Sketch::keep()                                                             // the list on the desk is what should be there from now on
 {
     Area areas[Scene::AREAS];
-    if (desk().full() > fullest) fullest = desk().full();
-    const int n = desk().changed(*scene_, areas);
-    if (!n) return;
-    scene_->copy(desk());
-    lv_area_t at;
-    lv_obj_get_coords(obj_, &at);
-    for (int i = 0; i < n; i++) {
-        Area a = areas[i];
-        const lv_area_t place = {at.x1 + a.x0, at.y1 + a.y0, at.x1 + a.x1 - 1, at.y1 + a.y1 - 1};
-        lv_obj_invalidate_area(obj_, &place);
-        for (int k = 0; k < n_;) {                                              // there may be places from before that LVGL has not fetched yet. Two that overlap a lot become one, or the same pixels would be painted twice
-            const Area both = a.with(due_[k]);
-            if (n_ == PLACES || both.size() <= a.size() + due_[k].size()) a = both, due_[k] = due_[--n_], k = 0; else k++;
-        }
-        due_[n_++] = a;
-    }
+    if (desk()->full() > fullest) fullest = desk()->full();
+    const int n = desk()->changed(*scene_, areas, most);
+    std::swap(scene_, desk());                                                  // they change places: a copy would go through the slow memory twice
+    work = 0;
+    for (int i = 0; i < n; i++) show(areas[i]);
 }
 
-void Sketch::paint(const lv_area_t& strip)                                      // LVGL is about to copy this part of the screen
+void Sketch::show(const Area& a)
 {
     lv_area_t at;
     lv_obj_get_coords(obj_, &at);
-    const Area want = {strip.x1 - at.x1, strip.y1 - at.y1, strip.x2 - at.x1 + 1, strip.y2 - at.y1 + 1};
-    Picture pic{px_, w_, h_};
-    int left = 0;
-    for (int i = 0; i < n_; i++) {
-        Area& a = due_[i];
-        const Area both = a.cut(want);
-        // Strips come from the top down, so everything above the lower edge of this one is due. It is painted in bands of about 120 lines of the cache,
-        // which has 512: so the pixels stay in there while one shape after the other is painted on top of them, and until LVGL copies them
-        const int end = both.empty() ? a.y0 : both.y1, rows = 120 / ((a.x1 - a.x0) / 32 + 2) + 1;
-        while (a.y0 < end) {
-            const Area band = {a.x0, a.y0, a.x1, end < a.y0 + rows ? end : a.y0 + rows};
-            looked += scene_->paint(pic, band), painted += band.size(), a.y0 = band.y1;
-        }
-        if (!a.empty()) due_[left++] = a;
-    }
-    n_ = left;
+    const lv_area_t place = {at.x1 + a.x0, at.y1 + a.y0, at.x1 + a.x1 - 1, at.y1 + a.y1 - 1};
+    lv_obj_invalidate_area(obj_, &place), work += a.size() + Scene::EACH;
+}
+
+static_assert(LV_USE_OS == LV_OS_NONE, "with drawing tasks of its own LVGL may still paint in the strip while Sketch::paint() does: look at it again");
+void Sketch::paint(lv_layer_t* strip)
+{
+    while (strip->draw_task_head) lv_draw_dispatch_wait_for_request(), lv_draw_dispatch();              // what lies under it comes first
+    lv_area_t at;
+    lv_obj_get_coords(obj_, &at);
+    const auto here = [&at](const lv_area_t& a) { return Area{a.x1 - at.x1, a.y1 - at.y1, a.x2 - at.x1 + 1, a.y2 - at.y1 + 1}; };
+    Picture pic{reinterpret_cast<uint16_t*>(strip->draw_buf->data), strip->draw_buf->header.cf == LV_COLOR_FORMAT_RGB565_SWAPPED, int(strip->draw_buf->header.stride / 2), here(strip->buf_area)};
+    const Area due = here(strip->_clip_area);
+    looked += scene_->paint(pic, due), painted += due.size();
 }
 
 // ---------------------------------------------------------------- building blocks
@@ -96,10 +115,10 @@ struct Quiet {
     ~Quiet() { lv_display_enable_invalidation(nullptr, true); }
 };
 
-lv_obj_t* pane(lv_obj_t* parent, int x, int y, int w, int h)
+static lv_obj_t* thing(const lv_obj_class_t& kind, lv_obj_t* parent, int x, int y, int w, int h)
 {
     const Quiet quiet;
-    lv_obj_t* o = lv_obj_create(parent);
+    lv_obj_t* o = make(kind, parent);
     lv_obj_remove_style_all(o);
     lv_obj_enable_style_refresh(false);
     lv_obj_set_pos(o, x, y);
@@ -110,10 +129,12 @@ lv_obj_t* pane(lv_obj_t* parent, int x, int y, int w, int h)
     return o;
 }
 
+lv_obj_t* pane(lv_obj_t* parent, int x, int y, int w, int h) { return thing(PANE, parent, x, y, w, h); }
+
 lv_obj_t* card(lv_obj_t* parent, int x, int y, int w, int h, Ink c, int round)
 {
     const Quiet quiet;
-    lv_obj_t* o = pane(parent, x, y, w, h);
+    lv_obj_t* o = thing(CARD, parent, x, y, w, h);
     lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(o, ink(c), 0);
     lv_obj_set_style_radius(o, round, 0);
@@ -129,7 +150,7 @@ void place(lv_obj_t* o)
 lv_obj_t* scroller(lv_obj_t* parent, int x, int y, int w, int h)
 {
     const Quiet quiet;
-    lv_obj_t* o = pane(parent, x, y, w, h);
+    lv_obj_t* o = thing(lv_obj_class, parent, x, y, w, h);
     lv_obj_add_flag(o, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_scroll_dir(o, LV_DIR_VER);
@@ -148,7 +169,7 @@ lv_obj_t* scroller(lv_obj_t* parent, int x, int y, int w, int h)
 static lv_obj_t* text_at(lv_obj_t* parent, int x, int y, int w, int h, const lv_font_t& font, Ink c, const char* text, Side side)
 {
     const Quiet quiet;
-    lv_obj_t* o = lv_label_create(parent);
+    lv_obj_t* o = make(TEXT, parent);
     lv_obj_enable_style_refresh(false);
     lv_obj_set_pos(o, x, y);
     lv_obj_set_style_text_font(o, &font, 0);
@@ -262,6 +283,13 @@ void font_to(lv_obj_t* label, const lv_font_t& font)
 void show(lv_obj_t* o, bool on)
 {
     if (o && lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN) == on) on ? lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN) : lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+}
+
+// LVGL's own layers above everything. Its lv_obj_remove_flag() asks the parent to put things in order again, and they have none: on the chip that is a crash
+void layer(lv_obj_t* o, bool on)
+{
+    if (on != lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN)) return;
+    if (on) o->flags = lv_obj_flag_t(o->flags & ~LV_OBJ_FLAG_HIDDEN), lv_obj_invalidate(o); else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
 }
 
 int width_of(const char* text, const lv_font_t& font)

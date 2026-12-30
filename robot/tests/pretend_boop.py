@@ -11,6 +11,11 @@ GOOD = {"lowest": 40 * 1024, "inside": 48 * 1024, "outside": 7_000_000, "block":
 FEW = {"lowest": 9 * 1024}                                  # what he really had on his first day
 
 
+def talk(holes=0, felt=2000, opening=900, spoke=12000, way="websocket"):
+    """What he tells about his voice, in a minute in which he gave two answers."""
+    return dict(dict.fromkeys(health.TALK, 0), answers=2, spoke=spoke, pieces=spoke // 60, holes=holes, silent=holes * 200, longest=200 if holes else 0, late=90, held=120, thought=felt - 900, felt=felt, slowest=felt, opened=1, opening=opening, closed=1, way=way)
+
+
 class World:
     """A pretend Boop. be[build] says how he is with that program, brain[commit] how the Mac's side is; tuned is what he was told while he runs."""
 
@@ -73,7 +78,7 @@ class World:
 
     def program(self, build, goal, why="because the test says so"):
         """What 'robot trial program' does, without a real robot."""
-        t = self.trials.add("program", goal, "1 " + build, why, self.build, self.trials.may("program", goal, "1 " + build))
+        t = self.trials.add("program", goal, "1 " + build, why, self.trials.proven(self.build), self.trials.may("program", goal, "1 " + build))
         self.install(self.folder / (build + ".bin")); self.backs.pop(); self.trials.change(t, state="open", begun=self.t)
 
     def brains(self, commit, goal):

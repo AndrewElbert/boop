@@ -53,7 +53,7 @@ async def warnings(place, now, hours=48):
     """What the National Weather Service warns about there, worst first: from now on, or beginning in the next hours. "to" is None when nobody knows the end yet (rivers)."""
     if place.get("country") != "US":
         return []
-    data = await web.get_json("https://api.weather.gov/alerts/active", {"point": "%s,%s" % (place["lat"], place["lon"])}, keep=240, seconds=5)
+    data = await web.get_json("https://api.weather.gov/alerts/active", {"point": "%s,%s" % (place["lat"], place["lon"])}, keep=240, seconds=5, old_ok=900)              # "no warnings" from hours ago would be a lie
     time, out = lambda t: dt.datetime.fromisoformat(t).astimezone(now.tzinfo) if t else None, {}
     for x in data.get("features") or []:
         a = x.get("properties") or {}
@@ -201,7 +201,7 @@ def outside(data, tomorrow=False):
 
 
 async def air(place):
-    data = (await web.get_json("https://air-quality-api.open-meteo.com/v1/air-quality", {"latitude": place["lat"], "longitude": place["lon"], "current": "us_aqi,uv_index", "timezone": place["zone"]}, keep=1800))["current"]
+    data = (await web.get_json("https://air-quality-api.open-meteo.com/v1/air-quality", {"latitude": place["lat"], "longitude": place["lon"], "current": "us_aqi,uv_index", "timezone": place["zone"]}, keep=1800, old_ok=10800))["current"]
     n = data.get("us_aqi")
     if n is None:
         raise web.Trouble("Nobody measures the air there right now.")

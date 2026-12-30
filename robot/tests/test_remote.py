@@ -1,5 +1,5 @@
 """Tests the phone page's server with a pretend phone. Silent. Run: .venv/bin/python tests/test_remote.py"""
-import asyncio, datetime as dt, json, os, re, shutil, stat, subprocess, sys, tempfile, time, urllib.error, urllib.request
+import asyncio, datetime as dt, json, logging, os, re, shutil, socket, stat, subprocess, sys, tempfile, tidy, time, urllib.error, urllib.request
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 os.environ.update(ROBOT_SILENT="1", ROBOT_DATA=tempfile.mkdtemp(prefix="robot-test-"), ROBOT_PORT="18%03d" % (os.getpid() % 1000))
@@ -83,6 +83,59 @@ def evening(phone):
                 words={"id": "1", "say": "Only that day dawns to which we are awake.", "by": "Henry David Thoreau", "note": "lived two years in the woods near Boston", "from": "Walden, Conclusion", "link": link["link"], "why": "Monday, a day to begin", "goal": "Do one ordinary thing wide awake.", "good": "good for you", "done": False, "stars": 3, "month": 2},
                 alerts=[{"kind": "weather", "title": "Wind", "text": "Windy.", "bad": True}], ringing=[{"id": 3, "what": "pasta", "kind": "timer"}])
     return phone.all + [full, dict(full, words=dict(full["words"], done=True, stars=4)), dict(full, words=None), {"type": "cover", "id": song["cover"], "picture": "data:image/jpeg;base64,AAAA"}, dict(full, music=dict(song, playing=False, at=61, began=0)), dict(full, music={"kind": "calm", "name": "rain", "by": "", "playing": True, "began": 0, "at": 0, "length": 0, "cover": ""}, songs={"hint": "No app.", "picks": [], "own": []})]
+
+
+async def quick(page, r, ws, powers, clock, here, key):
+    """Boop's line is quick, and quiet while he speaks. r: what he got, ws: his line."""
+    nerve, line = page.nerve, page.line_of_boop()
+    felt = lambda kind, text="": ws.send(json.dumps({"do": "felt", "kind": kind, "text": text}))
+    count = lambda *topics: [m["t"] for m in r.got if m.get("t") in topics]
+    check("small messages leave at once (TCP_NODELAY)", line.transport.get_extra_info("socket").getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY))
+    async def tap(level):
+        r.got = []; begin = time.monotonic(); await ws.send(json.dumps({"do": "volume", "level": level / 100}))
+        return time.monotonic() - begin if await r.wait(lambda m: m.get("t") == "music" and m["volume"] == level) else 9
+    took = []
+    for level in (31, 32, 33, 34, 35): took.append(await tap(level)); await asyncio.sleep(.3)
+    check("a finger on his screen has its answer at once", min(took) < .12, took)                     # the least: this Mac may be busy
+    r.got = []; begin = time.monotonic()
+    for level in range(40, 70): await ws.send(json.dumps({"do": "volume", "level": level / 100})); await asyncio.sleep(.01)
+    await r.wait(lambda m: m.get("t") == "music" and m["volume"] == 69); check("but never more than five answers a second", len(count("music")) <= 2 + 5 * (time.monotonic() - begin), (len(count("music")), time.monotonic() - begin))
+
+    # he speaks: what comes by itself waits
+    paint, song = type(powers.spotify).picture, [None]; type(powers.spotify).picture = property(lambda self: song[0] and {"id": song[0], "small": b"\0" * 60, "page": b""})
+    await felt("state", "speaking"); await asyncio.sleep(.2); page.asked, page.alerts_at, page.trains_at, r.got = -1e9, time.monotonic(), time.monotonic(), []
+    for n in (1, 2, 3):
+        page.alerts = [{"kind": "weather", "title": "Storm %d" % n, "text": "x", "bad": True}]; song[0] = "song %d" % n; await felt("said", "one more sentence"); await asyncio.sleep(.25)
+    check("while he speaks, news and pictures wait", not count("notices", "cover"), r.got)
+    item, _ = clock.add("eggs", "in 5 minutes", "", "timer"); page.changed.set()
+    check("a timer does not wait", await r.wait(lambda m: m.get("t") == "timers" and "Eggs" in str(m), 3) and not count("notices", "cover"), r.got); clock.cancel([item])
+    await felt("state", "listening"); await r.wait(lambda m: m.get("t") == "cover", 3)
+    check("he has finished: the newest of everything, once", [(m.get("id") or m["rows"][0]["title"]) for m in r.got if m["t"] in ("notices", "cover")] in (["Storm 3", "song 3"], ["song 3", "Storm 3"]), r.got)
+    await felt("state", "speaking"); await asyncio.sleep(.2); page.asked, r.got = -1e9, []; await ws.send(json.dumps({"do": "volume", "level": .5})); song[0] = "song 4"
+    check("what a finger asks for comes while he speaks", await r.wait(lambda m: m.get("t") == "music" and m["volume"] == 50, 3), r.got)
+    page.asked, r.got, page.alerts = -1e9, [], []; await powers.call("calculate", {"question": "2+2"})
+    check("and what goes with the answer of a tool", await r.wait(lambda m: m.get("t") == "notices", 3), r.got); check("only the picture still waits", not count("cover"), r.got)
+    page.asked = -1e9; nerve.since -= 46; page.changed.set()
+    check("a turn that never ends holds nothing up for longer than 45 seconds", await r.wait(lambda m: m.get("t") == "cover", 3), r.got)
+    await felt("state", "idle"); type(powers.spotify).picture = paint
+
+    # nobody holds him up
+    others = {c: role for c, role in page.open.items() if role != "robot"}; made, real = [], page.state; page.state = lambda: made.append(1) or real()
+    for c in others: del page.open[c]
+    page.changed.set(); await asyncio.sleep(.3); quiet = len(made); page.open.update(others); page.changed.set(); await asyncio.sleep(.3); page.state = real
+    check("the news for the phone are put together only when a phone looks", quiet == 0 and made, (quiet, made))
+    busy = [asyncio.ensure_future(asyncio.sleep(9)) for _ in range(30)]; page.jobs.update(busy); await felt("heard", "can you hear me"); await asyncio.sleep(.2)
+    check("thirty wishes of a phone hang: his own words still get through", nerve.talk and nerve.talk[-1][2] == "can you hear me")
+    for job in busy: job.cancel(); page.jobs.discard(job)
+    slow, tries = remote.monitor.slow, page.tries; page.tries = tries or trials.Trials(health.Health(page.store.folder)); remote.monitor.slow = lambda tries: time.sleep(.6) or slow(tries); page.facts, page.facts_at = None, 0
+    async with connect("ws://%s/live" % here) as a, connect("ws://%s/live" % here) as b:
+        for w in (a, b): await w.send(json.dumps({"key": key, "role": "health"}))
+        await asyncio.sleep(.25); page.changed.set()                         # something happens while the notebook is still being read
+        first = [json.loads(await asyncio.wait_for(w.recv(), 9)) for w in (a, b)]
+        check("two windows open while the notebook is slow: the first word to each has its headline", all(m["type"] == "now" and m["head"] for m in first), first)
+        page.facts_at = 0; page.changed.set(); await asyncio.sleep(.1); took = await tap(71)
+        check("his line does not wait for a slow notebook", page.asking.locked() and took < .45, took)
+    remote.monitor.slow, page.tries = slow, tries
 
 
 async def main():
@@ -244,6 +297,11 @@ async def main():
             sick.got = []; await powers.call("calculate", {"question": "2+2"}); m = await live(lambda m: m["did"] and m["did"]["name"] == "calculate"); check("and which tool worked for him, for how long", m and m["did"]["good"] and m["did"]["took"] < 5 and m["busy"] in ("", "calculate"), sick.got)
             sick.got = []; await page_.do_pulse({"build": "abc", "up": 900}); m = await live(lambda m: m["report"]); check("a new report shows at once, so the page knows when to ask", m and abs(m["report"] - time.time()) < 5, sick.got)
             sick.got = []; await asyncio.sleep(1.5); check("a quiet time costs nothing", not sick.got, sick.got); nerve.wifi = was; nerve._touch()
+            alarms = []; page_.pulses.clear(); ear = logging.Handler(); ear.emit = lambda r: alarms.append(r.getMessage()); remote.log.addHandler(ear)
+            for up, crashes in ((9000, 1), (9060, 1), (30, 2)): await page_.do_pulse({"build": "abc", "up": up, "crashes": crashes, "why": "stuck"}); alarms.append(up)
+            page_.pulses.clear(); await page_.do_pulse({"build": "abc", "up": 40, "crashes": 1, "why": "crash"}); page_.pulses.clear()
+            alarms.append(73); await page_.do_pulse({"build": "abd", "up": 73, "crashes": 1, "why": "cable"}); page_.pulses.clear(); remote.log.removeHandler(ear)              # a new program was put on, and the crash was in the morning
+            check("the log cries only when he has just crashed, not when this brain starts and hears of an old crash", [a if isinstance(a, int) else a.split(": ")[-1] for a in alarms] == [9000, 9060, "stuck", 30, "crash", 73], alarms)
             check("how he is, in two words", m and m["head"] and m["head"]["two"] in ("Works fine", "All good", "One moment") and len(m["head"]["beside"]) == 2, m and m["head"])
             tale = []
             for ask in ({"do": "watch"}, {"do": "watch", "stretch": "week", "part": "touch"}, {"do": "watch", "stretch": 7, "part": ["x"]}): sick.got = []; await ws6.send(json.dumps(ask)); tale.append(await sick.wait(lambda m: m["type"] in ("story", "note")))
@@ -269,7 +327,8 @@ async def main():
             await ws4.send(json.dumps({"do": "felt", "kind": "restart", "text": "x"})); await ws4.send(json.dumps({"do": "say", "text": "the robot must not do this"})); await ws4.send(json.dumps({"do": "restart"})); await ws4.send(json.dumps({"do": "health"}))
             m = await topic("note"); check("only the buttons of its screen work for it", m and "don't know" in m["text"], m)
             await asyncio.sleep(.3); check("it does not get its own talk back", not [m for m in r.got if m.get("t") in ("heard", "says", "mode", "feel")] and not [m for m in screen.got if "must not do this" in str(m)], r.got)
-            await ws4.send(json.dumps({"do": "pulse", "build": "1 abc", "up": 65, "crashes": 1, "why": "crash", "pictures": 1800, "seconds": 60, "work": 9000, "worst": 31000, "page": 2, "battery": 84, "plugged": False, "saves": 300, "stacks": [1, 2, 3], "load": [410, 230, 300, 350, 500], "secret": "no", "inside": {"a": 1}}))
+            await ws4.send(json.dumps({"do": "pulse", "build": "1 abc", "up": 65, "crashes": 1, "why": "crash", "pictures": 1800, "seconds": 60, "work": 9000, "worst": 31000, "own": 12000, "thief": "stackchan", "took": 17400, "page": 2, "battery": 84, "plugged": False, "saves": 300, "stacks": [1, 2, 3], "load": [410, 230, 300, 350, 500], "secret": "no", "inside": {"a": 1}, "tired": 1, "tight": [1, 78, 2, 9, 6, 1, 0, 3],
+                                       "way": "websocket", "voice": [2, 12600, 1, 180, 180, 300, 210, 0, 3, 2, 240, 120, 1300, 2150, 3400, 1, 930, 1, 4]}))
             for _ in range(100):
                 if page_.pulses: break
                 await asyncio.sleep(.02)
@@ -277,7 +336,13 @@ async def main():
             told = await asyncio.to_thread(subprocess.run, [sys.executable, str(HERE.parent / "boop/tools/pulse.py"), str(store.folder / "pulse.json")], capture_output=True, text=True)
             far, near = [await powers.remind("wake up", when, "", kind) for when, kind in (("tomorrow at 7 am", "alarm"), ("in 20 minutes", "timer"))]
             check("on battery, an alarm for tomorrow needs a plug", "plug you in" in far and "plug you in" not in near, (far, near)); clock.cancel([i for i in clock.waiting() if i["what"] == "wake up"])
+            check("how he spoke has names, and they are in the order of his program", m.get("talk") == dict(answers=2, spoke=12600, holes=1, silent=180, longest=180, waited=300, pieces=210, missing=0, hidden=3, stretched=2, late=240, held=120, thought=1300, felt=2150, slowest=3400,
+                                                                                                  opened=1, opening=930, closed=1, paused=4, way="websocket"), m.get("talk"))
+            check("'robot pulse' shows that, too", re.search(r"websocket +2 +12 s +1 +\(180\) +0 +240 +120 +3\+2 +2\.1 +\(1\.3\) +930 +4", told.stdout), told.stdout[-700:])
+            check("who had the tightest half second on the other half of the chip, and that he had to leave the heavy work out", re.search(r" 1% +1  microphone 78, Wi-Fi 9, net 6, listener 3, main 2, clock 1\n", told.stdout) and m.get("tight") == [1, 78, 2, 9, 6, 1, 0, 3], told.stdout[-900:])
+            check("it also says who was in the way of his slowest picture", re.search(r"31\.0 Trains +own 12, body 17 ", told.stdout), told.stdout[-900:])
             check("and 'robot pulse' shows it", told.returncode == 0 and "30.0" in told.stdout and "Trains" in told.stdout and "41/23/30" in told.stdout and "started after: crash" in told.stdout, told.stdout[-300:] + told.stderr[-300:])
+            await quick(page_, r, ws4, powers, clock, here, key)
             await ws5.send(json.dumps({"key": own, "role": "robot"}))
             check("it comes back after a crash: the new line counts, the old one is closed", await second.wait(lambda m: m.get("t") == "hello") and list(page_.open.values()).count("robot") == 1)
             await asyncio.sleep(.3); check("and it is still there for the Mac", ws4.close_code is not None and nerve.wifi and nerve.attached, (ws4.close_code, nerve.wifi))

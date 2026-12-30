@@ -1,5 +1,5 @@
 """Tests the program that plays the sounds. At volume 0, so nobody hears it. Run: .venv/bin/python tests/test_audio.py"""
-import asyncio, os, sys, tempfile, time, wave
+import asyncio, os, sys, tempfile, tidy, time, wave
 from pathlib import Path
 os.environ.update(ROBOT_DATA=tempfile.mkdtemp(prefix="robot-test-"), ROBOT_SILENT="0")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))

@@ -178,6 +178,31 @@ async def main():
         except remote.Sorry: pass
     check("junk from a page does no harm", True)
 
+    # ---- one evening in both lists
+    one = lambda title, venue, hour, minute=0: {"title": title, "venue": venue, "start": at(D(1, 2), hour, minute)}
+    kabir = one("Kabir Sen & The Krush Factory", "Lizard Lounge", 21)
+    for name, other, want in (("another title and a bit later", one("MC Kabir with Krush Factory", "The Lizard Lounge", 21, 30), True), ("75 minutes later", one("Krush Factory", "Lizard Lounge", 22, 15), True), ("76 minutes later is another show", one("Krush Factory", "Lizard Lounge", 22, 16), False),
+                              ("an hour and a half before", one("Krush Factory", "Lizard Lounge", 19, 30), False), ("the same band in another house", one("Krush Factory", "Midway Cafe", 21), False), ("the same house, somebody else", one("Late Trio", "Lizard Lounge", 21), False),
+                              ("two houses that are both a club in Boston", one("Kabir Sen", "The Boston Music Hall Club", 21), False)):
+        check("the same event? %s" % name, outings.same(kabir, other) == want == outings.same(other, dict(kabir)))
+
+    # ---- quick: all questions at once, and the long list of concerts is read once for each copy
+    real, asked, done_ = web.get, [], []
+    async def slow(url, *more, **given):
+        asked.append((url, len(done_)))
+        await asyncio.sleep(0.02)
+        done_.append(url)
+        return await real(url, *more, **given)
+    NET["bostonshows.org"] = raw = json.dumps(SHOWS).encode(); await outings.book(); web.get = slow
+    first = await say(when="this weekend"); web.get = real
+    late = [u for u, before in asked if before and "mcp" in u and before > 1]                       # the first question is for the concert halls: is one of them named?
+    check("the weekend and the party day next to it are looked up at the same time", "New Year's Eve is Thursday" in p.outings.last["hint"] and not late and len(asked) > 7, asked)
+    book = await outings.book(); check("the same copy is read only once", await outings.book() is book)
+    jazz = await say(when="Saturday", what="jazz"); check("a question leaves nothing behind in the list", await say(when="this weekend") == first and await say(when="Saturday", what="jazz") == jazz and "score" not in str(book), jazz)
+    NET["bostonshows.org"] = raw.replace(b"Blue Note Night", b"Red Note Night"); text = await say(when="Saturday", what="jazz"); check("a new copy is read again", has(text, "Red Note Night") and "Blue Note" in jazz, text)
+    NET["bostonshows.org"] = b"<html>sorry"; text = await say(when="this weekend"); check("a list that nobody can read: the other one helps", has(text, "Block Party"), text)
+    NET["bostonshows.org"] = SHOWS
+
     # ---- trouble
     NET["mcp.nycfunevents.com"] = lambda body: ("event: message\ndata: " + json.dumps(connector(body)) + "\n\n").encode()
     text = await say(when="Saturday", what="parties"); check("the answer as a stream", "SWAY" in text, text)

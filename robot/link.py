@@ -19,6 +19,9 @@ log = logging.getLogger("link")
 logging.getLogger("websockets").setLevel(logging.ERROR)          # its debug lines would show the address
 VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 REFUSED = (401, 403)
+GOOD = 60                                                        # seconds: a line that lived so long was a good one, so we call again at once
+LOOK = 5                                                         # so often we look if this Mac has slept
+ANSWER = 3                                                       # so long the other end may take to say that it is there
 
 
 class Refused(Exception):
@@ -45,11 +48,40 @@ def make_hider(address):
     return hide
 
 
+class Turn:
+    """How long does somebody wait for Boop, and for whom? One line in the log for each answer: from the moment when the cloud has understood them until his first words. Only times and the names of tools."""
+    def __init__(self):
+        self.begin, self.last, self.parts = 0.0, 0.0, []
+
+    def _add(self, who, until):
+        self.parts.append("%s %.1f" % (who, until - self.last))
+        self.last = until
+
+    def felt(self, kind, text):
+        now = time.monotonic()
+        if kind == "heard":
+            self.begin, self.last, self.parts = now, now, []
+        elif kind == "said" and self.begin:                      # not when he is "speaking": the cloud says that at once, seconds before the first word
+            self._add("cloud", now)
+            log.info("he speaks %.1f s after the question: %s", now - self.begin, ", ".join(self.parts))
+            self.begin = 0.0
+        elif kind == "state" and text == "idle":
+            self.begin = 0.0                                     # nobody got an answer
+
+    def tool(self, name, came):
+        """This tool was wanted at that moment, and has just answered. Two at the same time count one after the other."""
+        if self.begin:
+            self._add("cloud", max(came, self.last))
+            self._add(name, time.monotonic())
+
+
 class Link:
     def __init__(self, address_file, powers, name="home-robot-brain"):
         self.address_file, self.powers, self.name = address_file, powers, name
         self.state, self.since, self.connected, self.asked_tools = "off", time.time(), 0, 0
         self.hide, self.ws = str, None
+        self.now, self.checked, self.checking = asyncio.Event(), -1e9, None                # now: no pause before the next call
+        self.turn = Turn()
 
     def _set(self, state):
         if state != self.state:
@@ -70,7 +102,11 @@ class Link:
                     self.connected += 1
                     log.info("connected to the robot's cloud")
                     talking = asyncio.ensure_future(self._talk(ws))
-                    await asyncio.wait({talking, ending}, return_when=asyncio.FIRST_COMPLETED)
+                    while not talking.done() and not ending.done():
+                        clocks = time.time() - time.monotonic()
+                        await asyncio.wait({talking, ending}, timeout=LOOK, return_when=asyncio.FIRST_COMPLETED)
+                        if time.time() - time.monotonic() - clocks > LOOK:      # one of the two clocks stands still while this Mac sleeps
+                            await self.check()
                     if not talking.done():
                         talking.cancel()
                     else:
@@ -92,12 +128,42 @@ class Link:
             if stop.is_set():
                 break
             self._set("waiting")
-            wait = 1.0 if time.monotonic() - begin > 60 else min(60.0, wait * 2)
-            try:
-                await asyncio.wait_for(stop.wait(), wait * random.uniform(0.8, 1.2))
-            except asyncio.TimeoutError:
-                pass
+            wait = 0.1 if time.monotonic() - begin > GOOD else min(60.0, max(1.0, wait * 2))
+            jobs = [asyncio.ensure_future(stop.wait()), asyncio.ensure_future(self.now.wait())]
+            await asyncio.wait(jobs, timeout=wait * random.uniform(0.8, 1.2), return_when=asyncio.FIRST_COMPLETED)
+            for j in jobs:
+                j.cancel()
+            self.now.clear()
         self._set("off")
+
+    def felt(self, kind, text=""):
+        """What Boop does (nerve.py tells it). When he wakes up, the cloud will want our tools in a few seconds: is the line still good?"""
+        self.turn.felt(kind, text)
+        if (kind == "woke" or kind == "state" and text == "connecting") and time.monotonic() - self.checked > 10:
+            try:
+                self.checking = asyncio.get_running_loop().create_task(self.check())
+                self.checked = time.monotonic()
+            except RuntimeError:                                 # no loop, so there is no line either
+                pass
+
+    async def check(self):
+        """A line can die without a word: this Mac has slept, or the router has forgotten it. The usual pings notice that after 20 to 45 seconds, and until then every tool is dead.
+        So whoever needs the line now asks for a sign of life. Without one we hang up, and run() calls again at once."""
+        if self.state == "waiting":
+            self.now.set()
+        elif ws := self.ws:
+            pong = None
+            try:
+                async with asyncio.timeout(ANSWER):
+                    pong = await ws.ping()
+                    await pong
+            except TimeoutError:
+                if ws is self.ws and (pong is None or pong.cancelled()):        # not when this Mac itself was too busy to look: then the answer is there
+                    log.warning("nobody at the other end says a word any more, so we call again")
+                    self.now.set()
+                    ws.transport.abort()
+            except ConnectionClosed:                             # run() knows it already
+                pass
 
     async def again(self):
         """Hang up and call again: the cloud only asks for the tool list at the beginning of a call."""
@@ -143,7 +209,9 @@ class Link:
             reply["result"] = {"tools": self.powers.listing()}
             log.info("the cloud asked for the tool list (%d tools)", len(reply["result"]["tools"]))
         elif method == "tools/call":
-            text = await self.powers.call(str(params.get("name", "")), params.get("arguments"))
+            name = str(params.get("name", ""))
+            text = await self.powers.call(name, params.get("arguments"))
+            self.turn.tool(name if name in self.powers.tools else "?", begin)
             reply["result"] = {"content": [{"type": "text", "text": text}], "isError": False}
         else:
             reply["error"] = {"code": -32601, "message": "not supported"}

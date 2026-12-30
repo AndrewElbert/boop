@@ -535,7 +535,7 @@ Some things work only by voice. "Wake me up with jazz" sets an alarm with a song
 | `{"do": "restart"}` | none. Ends a talk or a show, so ask twice | "The robot is restarting. It needs about ten seconds." | "That only works with the USB cable, and not twice in a row." (within 20 seconds) |
 | `{"do": "dreamed", "what": "sheep"}` | `what` 20. Only for Boop's own screen. The app never sends it | No note | none |
 | `{"do": "felt", "kind": "state", "text": "listening"}` | Only from the robot: what it hears, says and does. `kind` 10: `state`, `heard`, `said`, `tool`, `woke`. `text` 400. The app never sends it | No note | none |
-| `{"do": "pulse"}` | Only from the robot, once a minute: pictures, memory, battery, crashes. The names stand in `PULSE` in `remote.py`, and there is the list `steps`: how much memory was free at each stage of his start. The app never sends it | No note | none |
+| `{"do": "pulse"}` | Only from the robot, once a minute: pictures, memory, battery, crashes. The names stand in `PULSE` in `remote.py`, and there is the list `steps`: how much memory was free at each stage of his start. After a minute in which somebody talked to him there is `voice`, too: 18 numbers about how he spoke (their names stand in `TALK` in `health.py`), and `way`: over which kind of line. The app never sends it | No note | none |
 
 ### 4.8 Time and old data
 

@@ -1,6 +1,6 @@
 """Tests the trains (mbta.py) with a pretend MBTA: no internet needed. "online" asks the real one once.
 Run: ~/homelab/robot/.venv/bin/python tests/test_mbta.py [online]"""
-import asyncio, datetime as dt, json, os, sys, tempfile, urllib.error, urllib.parse
+import asyncio, datetime as dt, json, os, sys, tempfile, tidy, urllib.error, urllib.parse
 from pathlib import Path
 os.environ["ROBOT_SILENT"] = "1"
 os.environ["ROBOT_DATA"] = tempfile.mkdtemp(prefix="robot-test-")

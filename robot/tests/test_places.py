@@ -1,9 +1,12 @@
-"""Tests places and opening hours, bikes, the emergency guide, airports, the calendar and messages to the phone. No sound, no internet.
+"""Tests places and opening hours, bikes, the emergency guide, airports, the calendar and messages to the phone. And how web.py asks the internet: lines that stay open,
+one question for two who ask the same, what happens on a bad day, and how old a fact may be before nobody tells it any more. No sound, no internet.
 Run: ~/homelab/robot/.venv/bin/python tests/test_places.py"""
-import asyncio, datetime as dt, json, os, re, tempfile
+import asyncio, datetime as dt, json, os, re, tempfile, time
 from pathlib import Path
-from pretend import ASKED, NET, brain, check, done, has, store, web
-import agenda, guide, nearby, pocket
+from pretend import ASKED, NET, REAL, brain, check, done, has, sky, store, warning, web
+from pretend import HOME as TOWN
+from pretend_web import HOME, SPOT, House
+import agenda, guide, nearby, outings, outlook, pocket
 T = lambda *a: dt.datetime(*a, tzinfo=store.ZONE)
 NOW = T(2027, 1, 11, 14, 0)                                      # a Monday
 
@@ -148,8 +151,274 @@ async def phone():
     me._post = broken; text = await p.call("to_phone", {"text": "hi"}); check("no internet: a sentence without the channel's name", has(text, "did not get out") and "abcde" not in text, text)
 
 
+# ---------------------------------------------------------------- how the brain asks the internet
+def fresh():
+    """Nothing is remembered, and no line is open."""
+    web._cache.clear()
+    for _, _, line in web._lines.pop(SPOT, []):
+        line.close()
+    House.seen, House.lines, House.slow = [], 0, 0.3
+
+
+async def ask(name, **more):
+    """-> the answer, or what the robot would say about the trouble"""
+    try:
+        return (await web.get(HOME + name, **{"keep": 0, **more})).decode()
+    except web.Trouble as e:
+        return "TROUBLE " + str(e)
+
+
+async def lines():
+    fresh()
+    got = [await ask(n) for n in ("plain", "packed", "pieces", "moved", "404", "plain")]
+    check("the answers are right, packed or in pieces", got[:3] == ["hello", "x" * 5000, "hello there"], got)
+    check("it asks for packed answers", House.packs)
+    check("somebody who moved is found again", got[3] == "hello" and ("plain", 1) in House.seen, House.seen)
+    check("all of that went over one line, also after an error", House.lines == 1 and "404" in got[4] and got[5] == "hello", (House.lines, got[4:]))
+    await asyncio.gather(*(ask("slow", params={"n": n}) for n in range(3)))
+    check("three questions at once take three lines", House.lines == 3, House.lines)
+    await asyncio.gather(*(ask("slow", params={"n": n}) for n in range(3, 6)))
+    check("the next three take the same ones", House.lines == 3, House.lines)
+
+    fresh()
+    await ask("bye"), await ask("bye")
+    check("who says that he hangs up gets a new line next time", House.lines == 2 and not web._lines.get(SPOT), House.lines)
+    fresh()
+    await ask("hangup"); await asyncio.sleep(0.1)
+    check("who hangs up without a word, too", await ask("plain") == "hello" and House.lines == 2, House.lines)
+    fresh()
+    got = [await ask("rude"), await ask("rude")]
+    check("hung up in the very moment of the question: it is asked once more", got == ["hello", "hello"] and [n for _, n in House.seen] == [1, 1, 2], House.seen)
+
+    for name, change in {"a line that was quiet for too long is not used": lambda at, clock, line: (at - web.IDLE - 1, clock - web.IDLE - 1, line),
+                         "a line from before the Mac slept is not used": lambda at, clock, line: (at, clock - 30, line)}.items():
+        fresh()
+        await ask("plain")
+        web._lines[SPOT] = [change(*x) for x in web._lines[SPOT]]
+        check(name, await ask("plain") == "hello" and House.lines == 2, House.lines)
+    fresh()
+    await ask("plain")
+    old = web._lines[SPOT][0][2]
+    web._lines[("http", "elsewhere", 80)] = [(time.monotonic() - web.IDLE - 1, time.time(), old)]
+    web._lines[SPOT] = []
+    await ask("plain")
+    check("lines that nobody wants any more are hung up", not web._lines[("http", "elsewhere", 80)] and old.sock is None)
+    fresh()
+    check("a question with a body", (await ask("post", body={"a": 1})) == 'application/json {"a": 1}')
+
+
+async def bad_days():
+    fresh()
+    for name, what in {"half": "half an answer", "torn": "a packed answer without its end", "circle": "somebody who sends us in circles"}.items():
+        got = await ask(name, keep=600)
+        check(what + " is no answer, and nobody remembers it", got.startswith("TROUBLE I can't reach") and not web._cache, got[:80])
+    check("a small packet that becomes huge is cut", len(await web.get(HOME + "bomb", keep=0)) == web.MOST)
+    check("too many questions", "too often" in await ask("429"))
+
+    fresh()
+    key = HOME + "slow"
+    remember = lambda age: web._cache.__setitem__(key, (time.time() - age, b"old"))
+    remember(700)
+    House.slow, web.PATIENCE, begin = 0.6, 0.2, time.monotonic()
+    got, took = await ask("slow", keep=600), time.monotonic() - begin
+    check("a slow day: the older answer comes after a short wait", got == "old" and took < 0.5, (got, took))
+    await asyncio.sleep(0.6)
+    check("and the new one is there for the next question", (await ask("slow", keep=600)).startswith("late") and len(House.seen) == 1, House.seen)
+    remember(700)
+    check("where an older answer is not allowed, it waits", (await ask("slow", keep=600, old_ok=False)).startswith("late"))
+    remember(700)
+    check("nor when it is older than allowed", (await ask("slow", keep=600, old_ok=650)).startswith("late"))
+    remember(700)
+    check("but a bit younger it is", await ask("slow", keep=600, old_ok=750) == "old")
+    await asyncio.sleep(0.6)
+
+    for name, want in {"503": "old", "429": "old", "404": "TROUBLE That website said no, with error 404."}.items():
+        web._cache[HOME + name] = (time.time() - 700, b"old")
+        got = await ask(name, keep=600)
+        check("an older answer when they say %s: %s" % (name, "yes" if want == "old" else "no, the question was wrong"), got == want, got)
+    web._cache[HOME + "503"] = (time.time() - 700, b"old")
+    check("trains and warnings never get an old answer", "error 503" in await ask("503", keep=600, old_ok=False))
+
+
+async def together():
+    fresh()
+    got = await asyncio.gather(*(ask("slow", keep=600) for _ in range(5)))
+    check("five who ask the same at the same moment: one question", len(House.seen) == 1 and got == ["late 1"] * 5, (House.seen, got))
+    fresh()
+    first, second = asyncio.ensure_future(ask("slow", keep=600)), asyncio.ensure_future(ask("slow", keep=600))
+    await asyncio.sleep(0.1)
+    first.cancel()
+    check("one of them gives up, the other still gets it", await second == "late 1", House.seen)
+    fresh()
+    try:
+        await asyncio.wait_for(ask("slow", keep=600), 0.1)
+    except asyncio.TimeoutError:
+        pass
+    await asyncio.sleep(0.4)
+    check("all give up: the answer waits for the next one who asks", await ask("slow", keep=600) == "late 1" and len(House.seen) == 1, House.seen)
+
+    fresh()
+    web._cache[HOME + "plain"] = (time.time() - 400, b"old")
+    check("an answer in its second half is still good", await ask("plain", keep=600) == "old")
+
+    async def ahead():
+        web.EARLY.set(True)
+        return await ask("plain", keep=600)
+    check("who fetches ahead renews it", await asyncio.ensure_future(ahead()) == "hello" and not web.EARLY.get())
+
+    fresh()
+    House.slow = 0.8
+    jobs = [asyncio.ensure_future(ask("slow", params={"n": n})) for n in range(20)]
+    await asyncio.sleep(0.2)
+    begin = time.monotonic()
+    await asyncio.to_thread(time.sleep, 0)
+    check("twenty slow websites do not hold up the other threads of the brain", time.monotonic() - begin < 0.3, time.monotonic() - begin)
+    await asyncio.gather(*jobs)
+
+
+TODAY, PAUSE, CALLS = dt.datetime.now(store.ZONE), [0.0], []
+game = {"strHomeTeam": "Boston Celtics", "strAwayTeam": "Miami Heat", "intHomeScore": "99", "intAwayScore": "98", "strStatus": "FT", "strTimestamp": "2026-12-27T23:00:00"}
+NEWS = "<rss>%s</rss>" % "".join("<item><title>%s - The Paper</title></item>" % x for x in ("Celtics beat Heat in a wild last minute", "Tatum returns and scores forty points", "Who can stop this Boston team now"))
+WORLD = {"open-meteo.com/v1/forecast": sky(TODAY), "api.weather.gov": {"features": [warning(TODAY, "Wind Advisory", -1, 9)]}, "nhle.com": {"games": [
+             {"awayTeam": {"name": {"default": "Bruins"}, "score": 2}, "homeTeam": {"name": {"default": "Kraken"}, "score": 1}, "startTimeUTC": "2026-12-28T00:00:00Z", "gameState": "LIVE"}]},
+         "searchteams": {"teams": [{"strTeam": "Boston Celtics", "idTeam": "1"}]}, "eventslast": {"results": [game]}, "eventsnext": {"events": []}, "eventsday": {"events": [game]}, "news.google": NEWS,
+         "satellites/25544": {"latitude": -35.2, "longitude": -120.4, "altitude": 420, "velocity": 27600}, "coordinates/": {"country_code": "??"}, "mbta.com/alerts": {"data": []}, "nycfunevents": {"result": {"structuredContent": {"events": []}}},
+         "mbta.com/predictions": {"data": [{"attributes": {"direction_id": way, "departure_time": (TODAY + dt.timedelta(minutes=9 + way)).isoformat()}, "relationships": {"route": {"data": {"id": "Orange"}}, "stop": {"data": {"id": "place-north"}},
+                                            "trip": {"data": {"id": to}}}} for way, to in enumerate(("Forest Hills", "Oak Grove"))], "included": [{"type": "trip", "id": to, "attributes": {"headsign": to}} for to in ("Forest Hills", "Oak Grove")]}}
+
+
+def pretended(url, seconds, body=None):
+    """Instead of web._get: an answer from WORLD after a pause. None: this service is down."""
+    part = next(p for p in WORLD if p in url)
+    CALLS.append(part)
+    time.sleep(PAUSE[0] if not callable(WORLD[part]) else 0)
+    answer = WORLD[part]() if callable(WORLD[part]) else WORLD[part]
+    if answer is None:
+        raise OSError("down")
+    return answer.encode() if isinstance(answer, str) else json.dumps(answer).encode()
+
+
+async def timed(work):
+    web._cache.clear(); CALLS.clear()
+    begin = time.monotonic()
+    return await work, time.monotonic() - begin
+
+
+async def ages():
+    """A service is down. How old may its last answer be?"""
+    for name, limit, ask_it in (("storm warnings", 900, lambda: outlook.warnings(TOWN, TODAY)), ("the weather now", 3600, lambda: web.weather(TOWN)), ("a game that is still playing", 300, lambda: web.sports("nhl", store.ZONE)),
+                                ("where the space station is", 5, web.space_station), ("the list of events, by its owner's rules", 900, lambda: outings.ask("search_events"))):
+        told = []
+        for age in (limit - 1, limit + 1):
+            web._cache.clear()
+            await ask_it()
+            good = dict(WORLD)
+            WORLD.update(dict.fromkeys(WORLD))
+            web._cache.update({k: (at - age, v) for k, (at, v) in web._cache.items()})
+            try:
+                told.append(bool(await ask_it()))
+            except web.Trouble:
+                told.append(False)
+            WORLD.update(good)
+        check("%s: not older than %d seconds" % (name, limit), told == [True, False], told)
+
+
+async def side_by_side():
+    """Questions to different houses do not wait for each other."""
+    PAUSE[0] = 0.2
+    text, took = await timed(web.sports("celtics", store.ZONE))
+    check("a team: the headlines come while the games are looked up", took < 0.55 and has(text, "Boston Celtics 99", "Celtics beat Heat"), (took, text))
+    text, took = await timed(web.sports("nba", store.ZONE))
+    check("a league: today, yesterday and the headlines at once", took < 0.35 and len(CALLS) == 3 and text.count("Boston Celtics 99") == 2, (took, CALLS, text))
+    PAUSE[0] = 0.0
+
+    text, _ = await timed(web.space_station())
+    check("the space station over the ocean", has(text, "is over the ocean right now", "35 degrees south", "120 degrees west"), text)
+    WORLD["coordinates/"] = {"country_code": "CL"}
+    check("over a country", has((await timed(web.space_station()))[0], "over country code CL right now"))
+    WORLD["coordinates/"] = None
+    text, _ = await timed(web.space_station())
+    check("nobody knows what is below it: then it does not talk of an ocean", has(text, "is right now, at 35") and "over" not in text, text)
+    WORLD["satellites/25544"], WORLD["coordinates/"] = (lambda position: lambda: time.sleep(0.4) or position)(WORLD["satellites/25544"]), lambda: time.sleep(1.5)
+    text, took = await timed(web.space_station(1))
+    check("a slow day: so many seconds, not longer", 0.9 < took < 1.4 and "over" not in text, (took, text))
+
+
+async def ahead():
+    """He wakes up, and what people ask most is fetched while they still speak."""
+    COMMON = ["api.weather.gov", "mbta.com/alerts", "mbta.com/predictions", "open-meteo.com/v1/forecast"]
+    p = brain([TODAY]); p.settings["stops"] = [{"station": "place-north", "route": "Orange", "way": None}]
+    web._cache.clear(); CALLS.clear(); PAUSE[0] = 0.3
+    p.nerve.tell("woke"); p.nerve.tell("state", "connecting"); p.nerve.tell("state", "listening")
+    await asyncio.sleep(0.5)                                         # nobody asks faster than that
+    check("he wakes up: the weather, warnings, their trains and the news about them are fetched, all at once and only once", sorted(CALLS) == COMMON and p.ahead.done(), CALLS)
+    CALLS.clear(); begin, told = time.monotonic(), []
+    for tool, given in (("weather", {}), ("trains", {}), ("trains", {"what": "alerts"}), ("hello", {}), ("my_day", {"moment": "leaving"})):
+        told.append(await p.call(tool, given))
+    took = time.monotonic() - begin
+    check("then weather, trains, hello and my_day wait for nobody", not CALLS and took < 0.25 and has(told[0], "Wind Advisory") and has(told[1], "Forest Hills", "in 9 minutes") and has(told[2], "no delays"), (took, CALLS, told[:3]))
+    older = lambda s: web._cache.update({k: (at - s, v) for k, (at, v) in web._cache.items()})
+    older(7); p.nerve.tell("state", "speaking"); p.nerve.tell("state", "listening"); await asyncio.sleep(0.4)
+    check("the talk goes on: not again within half a minute", not CALLS, CALLS)
+    p.ahead_at -= 31; p.nerve.tell("heard", "hello"); p.nerve.tell("state", "speaking"); p.nerve.tell("state", "idle"); await asyncio.sleep(0.1)
+    check("and only when somebody can ask", not CALLS, CALLS)
+    p.nerve.tell("state", "listening"); await asyncio.sleep(0.4)
+    check("later only what has lived for half of its time: the trains", CALLS == ["mbta.com/predictions"], CALLS)
+    older(301); CALLS.clear(); p.ahead_at -= 31; p.nerve.tell("woke"); await asyncio.sleep(0.4)
+    check("after five minutes all of it", sorted(CALLS) == COMMON, CALLS)
+
+    good = dict(WORLD); WORLD.update(dict.fromkeys(WORLD)); web._cache.clear(); p.ahead_at = -1e9; PAUSE[0] = 0
+    p.nerve.tell("woke"); await asyncio.sleep(0.1)
+    check("no internet: nothing breaks", p.ahead.done() and not p.ahead.exception() and "It did not work" in await p.call("trains", {}))
+    WORLD.update(good); CALLS.clear()
+    empty = brain([TODAY], home=None); empty.nerve.tell("woke"); await asyncio.sleep(0.1)
+    check("no town and no stops are known: nobody is asked", not CALLS and empty.ahead.done() and not empty.ahead.exception(), CALLS)
+
+
+TOWNS = {"Concord": [("California", "US", 128667, 37.98, -122.03), ("North Carolina", "US", 87696, 35.41, -80.58), ("New Hampshire", "US", 43976, 43.21, -71.54), ("Massachusetts", "US", 16810, 42.46, -71.35)],
+         "Quincy": [("Illinois", "US", 40780, 39.94, -91.41), ("Massachusetts", "US", 93618, 42.25, -71.00)], "Salem": [("Tamil Nadu", "IN", 917414, 11.65, 78.16), ("Oregon", "US", 175535, 44.94, -123.04), ("Massachusetts", "US", 42869, 42.52, -70.90)],
+         "Berlin": [("State of Berlin", "DE", 3426354, 52.52, 13.41), ("New Hampshire", "US", 9367, 44.47, -71.19), ("Massachusetts", "US", 2422, 42.38, -71.64)],
+         "Springfield": [("Missouri", "US", 170188, 37.22, -93.30), ("Illinois", "US", 114394, 39.80, -89.64), ("Massachusetts", "US", 154341, 42.10, -72.59)], "Boston": [("Massachusetts", "US", 653833, 42.36, -71.06), ("New York", "US", 8049, 42.63, -78.74)]}
+
+
+async def next_door():
+    """Which town do they mean? Names, sizes and places as Open-Meteo told them on 2026-12-29. Asked aloud "What's the weather?" that day, he told it for a town 700 miles away with the same name."""
+    asked = []
+
+    def towns(url, seconds, body=None):
+        if "geocoding" not in url: return pretended(url, seconds, body)
+        name = next((n for n in TOWNS if "name=%s&" % n in url), ""); asked.append(url)
+        return json.dumps({"results": [{"name": name, "admin1": a, "country_code": c, "population": p, "latitude": y, "longitude": x, "timezone": "America/New_York"} for a, c, p, y, x in TOWNS.get(name, [])]}).encode()
+    web._get = towns; web._cache.clear(); PAUSE[0] = 0
+    here = {n: (s["region"], s["others"]) for n, s in [(n, await web.find_place(n, TOWN)) for n in TOWNS]}
+    check("without a state it is the town next door, and nobody asks back", [here[n] for n in ("Concord", "Quincy", "Salem", "Boston")] == [("Massachusetts", [])] * 4, here)
+    check("  but Berlin stays in Germany", here["Berlin"][0] == "State of Berlin", here["Berlin"])
+    check("  two hours away it is still the nearer one, and he asks whether that is right", here["Springfield"] == ("Massachusetts", ["Missouri", "Illinois"]), here["Springfield"])
+    check("  whoever says the state gets that one", [(await web.find_place(w, TOWN))["region"] for w in ("Concord, California", "Concord CA", "Salem, Oregon")] == ["California", "California", "Oregon"])
+    check("  and while no home is known, the service decides", (await web.find_place("Concord"))["region"] == "California" and all("count=100" in u for u in asked), asked[:2])
+    p = brain([TODAY]); CALLS.clear()
+    text = await p.call("weather", {"place": "Concord"})
+    check("the weather of the town next door, without a question back", has(text, "Concord, Massachusetts") and "towns with that name" not in text, text)
+    web._cache.clear(); CALLS.clear(); p.nerve.tell("woke"); await asyncio.sleep(0.1)
+    check("  the next time he hears his name it is looked up with the one at home", CALLS.count("open-meteo.com/v1/forecast") == 2, CALLS)
+    CALLS.clear(); await p.call("weather", {"place": "Concord"})
+    check("  so the answer waits for nobody", not CALLS, CALLS)
+    p.town = p.town[0], p.town[1] - 90000; web._cache.clear(); p.ahead_at = -1e9; p.nerve.tell("woke"); await asyncio.sleep(0.1)
+    check("  and a day later only the one at home", CALLS.count("open-meteo.com/v1/forecast") == 1, CALLS)
+    await p.call("weather", {"place": "Boston"}); check("  home by its name is home", p.town[1] < time.monotonic() - 86400 and CALLS.count("open-meteo.com/v1/forecast") == 1, CALLS)
+    web._get = pretended
+
+
 print("-- hours"); hours()
 for part in (places, help_, airports, calendar, phone):
     print("--", part.__name__)
     NET.clear(); asyncio.run(part())
+web.get = REAL
+for part in (lines, bad_days, together):
+    print("--", part.__name__)
+    asyncio.run(part())
+web._get, web.PATIENCE = pretended, 1.5
+for part in (ages, side_by_side, ahead, next_door):
+    print("--", part.__name__)
+    asyncio.run(part())
 done()

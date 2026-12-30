@@ -21,7 +21,7 @@ namespace {
 constexpr char TAG[] = "line";
 constexpr int64_t SILENT = 50'000'000;                                          // the Mac says something every 20 seconds, if only "are you there?". After 50 without a word it is gone
 constexpr size_t MOST = 160 * 1024;                                             // no message is that long
-constexpr int PAUSES[] = {1000, 2000, 4000, 8000, 15000, 30000}, LONG_PAUSE = 600'000;
+constexpr int PAUSES[] = {1000, 2000, 4000, 8000, 10000}, LONG_PAUSE = 600'000;
 enum { TEXT = 1, CLOSE = 8, PING = 9, PONG = 10 };                              // kinds of frames
 
 char* big(const char* from, size_t size)                                        // a copy in the big memory

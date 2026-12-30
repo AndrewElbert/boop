@@ -1,4 +1,4 @@
-"""watch.py - "tell me when ...": the laptop keeps an eye on something and speaks up by itself.
+"""watch.py - "tell me when ...": the laptop keeps an eye on it and speaks up.
 
   await start(powers, text)     "when the rain stops" -> what the robot should answer now, or "" when it is not something to watch
   await Watcher(powers).run(stop)

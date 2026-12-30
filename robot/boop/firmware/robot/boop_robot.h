@@ -9,6 +9,7 @@
 #include "lvgl.h"
 
 namespace boop_robot {
+struct Answer;
 
 void start();                                               // the very first thing after the power comes on
 void begin(lv_display_t* display, esp_lcd_panel_io_handle_t cable);          // Boop's face takes over the screen. Call it while LVGL is locked
@@ -31,8 +32,18 @@ bool needed();                                              // since the last qu
 void nap(bool on);                                          // on battery: nobody has used it for five minutes
 void voice(const int16_t* pcm, int n, int rate);            // on its way to the loudspeaker
 void room(const int16_t* pcm, int n, int channels);         // from the microphone
+void gentle(int16_t* pcm, int n, int volume);               // his voice, the last moment before the loudspeaker: see cone.h
+bool breathless();                                          // after every piece from there: its half of the chip has no moment left for others, so leave out the heavy work (breath.h)
 void looked();                                              // the cloud has moved the head, so ours rests for a while
 void colored();                                             // the same for the lights
+
+// how his voice does, for the Mac
+void answered(const Answer& a);                             // see voice.h. He has said everything
+void finished(bool yes);                                    // whoever talks to him seems to have finished. false: no, they go on
+void called(bool they_go_on, int ms);                       // somebody has said his name, and so long afterwards he knows whether they go on or wait for him (called.h)
+void ding();                                                // they wait: the sound that says "I listen". It must not come from the main task, which opens the line now
+void line_open(int ms, bool websocket);                     // the line for a talk is open, and it took so long. -1: it does not open
+int radio();                                                // so much the Wi-Fi may sleep between two talks: 0 not at all, 1 a little, 2 a second at a time
 
 struct BodyLock { BodyLock(); ~BodyLock(); };               // for motors, lights and reminders: two tasks use them
 

@@ -1,6 +1,6 @@
 """Tests the robot's tools without sound and without the cloud. "online" asks the real websites once.
 Run: ~/homelab/robot/.venv/bin/python tests/test_powers.py [tools] [rings] [patience] [online]"""
-import ast, asyncio, datetime as dt, json, os, re, sys, tempfile, time
+import ast, asyncio, datetime as dt, json, os, re, sys, tempfile, tidy, time
 from pathlib import Path
 os.environ["ROBOT_SILENT"] = "1"
 os.environ["ROBOT_DATA"] = tempfile.mkdtemp(prefix="robot-test-")
@@ -31,6 +31,9 @@ async def tools():
     size = len(json.dumps(tools_))
     check("tool list: %d tools, %d bytes" % (len(tools_), size), len(tools_) <= 32 and size < 20000)
     check("every tool and argument is described", all(t["description"] and all(v["description"] != k for k, v in t["inputSchema"]["properties"].items()) for t in tools_), [t["name"] for t in tools_])
+
+    trains = next(t for t in tools_ if t["name"] == "trains")["description"]
+    check("a train that the cloud misheard is still a train (4 of 16 times on December 29, and once he only asked back)", all(w in trains for w in ("trade", "trait", "tray")), trains)
 
     async def say(want, tool, /, **args):
         text = await p.call(tool, args)
@@ -73,9 +76,31 @@ async def tools():
     await say("already passed", "remind", what="dance", when="December 27 at 9 am today")
     await say("call Mom|bins", "reminders")
     await say("which one", "reminders", action="cancel")
+    await say("nothing was cancelled|call Mom|bins", "reminders", action="stop")        # nothing rings and no timer runs: a reminder must not go by mistake
+    check("and both are still there", len(c.waiting()) == 2, c.waiting())
     await say("cancelled|call mom", "reminders", action="cancel", which="mom")
+    await say("Done|timer", "remind", what="timer", when="in 10 minutes")               # "Cancel the timer": the cloud says stop, he answered "Timer cancelled!", and it still ran
+    await say("cancelled: timer", "reminders", action="stop")
+    check("the timer is really gone, and only the timer", [i["what"] for i in c.waiting()] == ["take the bins out"], c.waiting())
+    await say("Done|pasta", "remind", what="pasta", when="in 10 minutes", kind="timer")
+    await say("Done|eggs", "remind", what="eggs", when="in 5 minutes", kind="timer")
+    await say("which one|pasta|eggs", "reminders", action="stop")
+    check("two timers: he asks, and both still run", len(c.waiting()) == 3, c.waiting())
+    await say("cancelled|eggs|pasta", "reminders", action="cancel", which="all timers")
+    check("all timers: the reminder stays", [i["what"] for i in c.waiting()] == ["take the bins out"], c.waiting())
+    await say("found no|bins", "reminders", action="cancel", which="all my alarms")
+    check("no alarm there: nothing else goes for it", len(c.waiting()) == 1, c.waiting())
     await say("added|milk|eggs", "lists", action="add", items="milk, some eggs and bread")
     await say("3 things|milk", "lists")
+    for word in ("set", "change", "update", "move", "swap"):                             # "set" was close enough to "empty", and the list was gone. "move" and "change" cancelled a reminder
+        await say("nothing was changed|3 things|milk", "lists", action=word)
+        await say("nothing was changed|bins|cancel it, then remind", "reminders", action=word, which="bins")
+        await say("nothing was changed", "logbook", action=word)
+    check("and nothing is gone", len(c.waiting()) == 1 and len(s.doc("lists", {})["shopping"]) == 3, (c.waiting(), s.doc("lists", {})))
+    await say("3 things|milk", "lists", action="list"); await say("took off: milk", "lists", action="check off", items="milk"); await say("added milk", "lists", action="put", items="milk")
+    for word, kind in (("cancelled", "cancel"), ("Removing", "cancel"), ("turn off", "stop"), ("dismiss", "stop"), ("snoozed", "snooze"), ("", "list"), ("show all", "list")):
+        got = words.which_action(word, {"list": "read show", "cancel": "delete remove", "snooze": "", "stop": "off end dismiss"})
+        check("%r means %s" % (word, kind), got == (kind, ""), got)
     await say("took off: eggs", "lists", action="remove", items="egg")
     await say("empty now", "lists", action="clear", name="grocery list")
     await say("7,006,652", "calculate", question="1234*5678")

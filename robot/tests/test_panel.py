@@ -1,5 +1,5 @@
 """Tests what Boop's own screen gets to know (panel.py), and plays with the screen program itself. No internet, no sound. Run: .venv/bin/python tests/test_panel.py"""
-import asyncio, base64, datetime as dt, json, os, re, shutil, subprocess, tempfile
+import asyncio, base64, datetime as dt, json, os, re, shutil, subprocess, tempfile, time
 from pathlib import Path
 from pretend import NET, brain, check, done, has, sky
 import outings, panel, remote, soul
@@ -147,6 +147,33 @@ async def im_in():
             notes.append(type(e).__name__)
     return first, made, seen, gone, notes, after
 
+async def ways():
+    """Which T stop is next to it? A place that is known has it from the first moment. The others are looked up one by one, but they go out together."""
+    p = brain([NOW])
+    page = remote.Remote(p.store, p.room, p.clock, p.soul, p, None)
+    page.open = {"his line": "robot"}
+    p.outings.last = dict(L(day(3, 0), day(5, 0), E("music", "Known", day(5, 21), at=(42.3884, -71.1191)), *(E("comedy", "Address %d" % n, day(4, 19 + n), address="%d Elm St, Somerville, MA" % n) for n in range(3))), at=time.time())
+    now, seen = lambda: [r["way"].replace("\u00a0", " ") for r in page.weekend(NOW)["rows"][1:]], []
+
+    async def stop_of(r):
+        seen.append(now())
+        return ("Davis", 5) if "0" not in r["address"] else None
+    p.outings.stop_of, real, asyncio.sleep = stop_of, asyncio.sleep, lambda seconds: real(0)
+    try:
+        begin = now()
+        page.changed.clear()
+        await asyncio.wait_for(page.changed.wait(), 5)
+        end, known = now(), {"rows": [E("music", "Known", day(5, 21), at=(42.3884, -71.1191))], "also": []}
+        await page._ways(known)
+    finally:
+        asyncio.sleep = real
+    return begin, seen, end, known["rows"][0]["way"]
+
+begin, seen, end, known = asyncio.run(ways())
+check("the T stop of a known place is there at once", re.fullmatch(r"Porter, \d min", begin[3]) and begin[:3] == ["", "", ""], begin)
+check("the others are looked up one after the other, but Boop gets them all together", len(seen) == 3 and all(s == begin for s in seen) and end == ["", "Davis, 5 min", "Davis, 5 min", begin[3]], (seen, end))
+check("nobody is asked for a place that is known", known.startswith("Porter"), known)
+check("no byte too many for him", remote.small({"t": "x", "say": "Café, now: 5 €", "n": [1, 2]}) == '{"t":"x","say":"Café, now: 5 €","n":[1,2]}')
 first, made, seen, gone, notes, after = asyncio.run(im_in())
 late = lambda h, m, d=31: [r["title"][:11] for r in panel.out(outings.Outings({}), three, dt.datetime(2026, 12, d, h, m, tzinfo=NOW.tzinfo) if d == 31 else dt.datetime(2027, 1, d, h, m, tzinfo=NOW.tzinfo))["rows"]]
 check("First Night stays until the fireworks at midnight, and not longer", "First Night" in late(21, 40) and "First Night" in late(0, 10, 1) and "First Night" not in late(0, 40, 1), (late(21, 40), late(0, 10, 1), late(0, 40, 1)))

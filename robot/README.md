@@ -29,7 +29,7 @@ Everything goes through one command:
 | `preview` | Opens the robot's own new face and its nine screens in the browser, to try them out. Nothing on the robot changes (see `boop/`) |
 | `boop look` | Which programs are on the robot, and which one starts. Needs the USB cable. `boop copy /Volumes/STICK` makes a second copy of its backup (`boop copy here`: on this Mac), `boop put` installs Boop's own program (first it only checks; see `boop/firmware/`) |
 | `original` | M5Stack's original program on the robot again. A few seconds, nothing is lost |
-| `monitor` | How is he, and do I have to do something? A small window that stays open on this Mac, with his eyes in the menu bar. It can't be closed by accident: right click on the eyes, "Close ...", then type bye. It opens again at every login, and `monitor off` ends that |
+| `monitor` | How is he, and do I have to do something? A small colored widget that stays on this Mac's screen, with his eyes in the menu bar. A click opens it or makes it small, a drag moves it. It can't be closed by accident: right click on the eyes, "Close ...", then type bye. It opens again at every login, and `monitor off` ends that |
 | `health` | How he is, part by part. `health page` shows all numbers and curves in the browser |
 | `trial` | The changes that are being tried out on him: which one is open, what stayed, what went back. `trial undo --why "..."` takes the open one back |
 | `pulse` | How Boop's own program feels on the robot: how fast it draws, how much memory is free, whether it crashed |
@@ -44,7 +44,7 @@ Lost a phone? `cd ~/homelab/robot && .venv/bin/python remote.py newkey`, then `r
 
 ## Things to say
 
-Wake the robot with **"Hi, Stack Chan"**. Everything else is normal talking, for example:
+Wake the robot with **"Hi, Stack Chan"**. The question may follow in the same breath: "Hi, Stack Chan, what time is it?" Say only his name, and he answers with a soft ding and listens. That also works while he is talking: he stops at once and listens. When he doesn't hear it, say it once more, or tap him. Everything else is normal talking, for example:
 
 | You want | Say |
 | --- | --- |

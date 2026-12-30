@@ -3,16 +3,17 @@
 The brakes, so that a helper who means well can't run in circles:
 
   1. one change at a time, and only with numbers from before it. What is good already is left alone
-  2. a budget: in 24 hours 3 programs, 4 changes of the brain, 6 settings, and a pause after each
+  2. nobody waits who works with the owner: no budget, no pause, no closing time (their word, December 29, 2026). The next program takes the place of one that is still being watched. It is
+     compared with the last one that proved itself, and that is also where the way back leads: many quick steps never lead away from what was good
   3. worse, silent, or a crash: it is taken back, without asking anybody
   4. no better: taken back as well, or changes pile up that nobody needed
-  5. two failures for one number: nobody tries that again for a week
+  5. a helper who comes by alone (robot trial begin) has to wait: in 24 hours 3 programs, 4 changes of the brain, 6 settings, a pause after each, no program at night, and what failed twice rests for a week
   6. three failures in 24 hours, three changes in a row that prove nothing, or a way back that fails: everything stands still until a person says "robot trial go on"
   7. the same change twice, or back and forth: refused
   8. untested, or not in Git: refused
   9. a helper only repairs. New things are for the owner to ask for, and the brakes themselves are not for helpers to change
 
-  robot trial                                                    the open one, the last ones, what is left of the budget
+  robot trial                                                    the open one, the last ones, how many tries have failed
   robot trial program --for least --why "JPEG code in the flash" puts the program that was built last onto Boop
   robot trial brain --for faults --why "..."                     starts the brain with the last commit, after all tests
   robot trial setting light=40,120 --for lost --why "..."        numbers that Boop can change while he runs
@@ -47,14 +48,14 @@ HOUR = 3600
 
 
 class Kind(NamedTuple):
-    a_day: int                                              # so many in 24 hours
-    pause: float                                            # after one, before the next of its kind
+    a_day: int                                              # so many in 24 hours, for a helper who comes by alone
+    pause: float                                            # and for it so long after one, before the next of its kind
     least: float                                            # nobody says "better" earlier
     most: float                                             # and nobody waits longer
     can: frozenset                                          # the numbers that such a change can move. For the others it gets neither praise nor blame
 
 
-BOOPS = frozenset(k for k, n in NUMBERS.items() if n.area in ("alive", "memory", "pictures", "touch")) | {"drops"}
+BOOPS = frozenset(k for k, n in NUMBERS.items() if n.area in ("alive", "memory", "pictures", "touch")) | {"drops", "holes", "reply", "call"}
 WRONG = "the test was wrong"                                # in the note of a failed try: the judge was at fault, not the change (robot trial wrong)
 KINDS = {"program": Kind(3, 2 * HOUR, 45 * 60, DAY, BOOPS),
          "brain": Kind(4, HOUR, HOUR, 3 * DAY, frozenset(("crashes", "silence", "drops", "cloud", "faults", "slow", "errors", "ram", "cpu", "lag"))),
@@ -64,7 +65,7 @@ SILENT = 10 * 60                                            # on the cable, with
 REST, FOR_ONE, IN_ALL, UNPROVEN = 7 * DAY, 2, 3, 3
 LEFT = ("least", "block", "wire", "stack", "voice")          # what is left since his start
 MIXED = 90                                                  # the report after a change still tells about the time before it
-PUT, BACK = (8, 20), (8, 22)                                # the hours in which Boop may get another program: a new one, the old one
+PUT, BACK = (8, 20), (8, 22)                                # the hours in which Boop gets another program while nobody is there: a new one from a helper who comes by alone, the old one because it was better
 VISIT, VISITS = 3 * HOUR, 6                                 # a helper who has not come back for so long is gone; so many visits in 24 hours
 BRAKES = ("trials.py", "health.py", "tests/test_health.py", "tests/test_trials.py", "tests/pretend_boop.py", "docs/health.md", "robot", "boop/firmware/install.py", "boop/firmware/robot/guard.cc", "boop/firmware/components/safe_start",
           "boop/firmware/simulator/boot_test.py", "boop/firmware/simulator/install_test.py")
@@ -72,6 +73,7 @@ SETTINGS = {                                                # what can be change
     "light": [(5, 400), (10, 1000)],                        # below the first it is dark, above the second it is not
     "share": [(30, 80), (20, 60), (40, 95)],                # percent of the time for pictures: usually, in a talk, while a page moves
     "step": [(20, 100), (15, 50), (30, 200)],               # milliseconds from picture to picture: usually, under a finger, asleep
+    "patience": [(300, 3000), (0, 12), (0, 1)],             # after so many ms without a word he believes that somebody has finished; then he sends the cloud so many pieces of silence in advance; 1: he tells it in words
 }
 
 
@@ -151,7 +153,7 @@ class Trials:
         now = self.now()
         begin = now - most
         if kind == "brain":
-            starts = [(e["name"].split(" ")[1], e["at"]) for e in self.h.events(now - 30 * DAY, None, "brain") if e["name"].startswith("start ")]
+            starts = [(name.split(" ")[1], at) for name, at in self.h.ask("select name, at from event where kind = 'brain' and name like 'start %' and at >= ? order by at, rowid", now - 30 * DAY)]
             same = [at for i, (name, at) in enumerate(starts) if all(n == name for n, _ in starts[i:])]
             return {"begin": max([begin] + same[:1]), "end": now, "build": None}
         last = self.h.last()
@@ -165,27 +167,27 @@ class Trials:
 
     # ---------------------------------------------------------------- may it be done?
     def may(self, kind, goal, what):
-        """Raises No with the reason, or gives back the stretch of time that the change is compared with."""
-        now, k = self.now(), KINDS[kind]
+        """Raises No with the reason, or gives back the stretch of time that the change is compared with. Only a helper who comes by alone ever has to wait."""
+        now, k, alone = self.now(), KINDS[kind], self.visit()
         if s := self.stopped():
             raise No("Everything stands still since %s: %s. Only a person can say: robot trial go on" % (stamp(s["at"]), s["why"]))
-        if t := self.open():
-            raise No("One at a time. This one is still open: %s, for %s, since %s." % (t["what"], t["goal"], stamp(t["at"])))
+        if (first := self.open()) and not self.makes_room(first, kind):
+            raise No("One at a time. This one is still open: %s, for %s, since %s.%s" % (first["what"], first["goal"], stamp(first["at"]), "" if alone else " To go on at once: robot trial undo --why \"...\""))
         if goal == "new":
-            if self.visit():
+            if alone:
                 raise No("A helper repairs what is not good. New things are for the owner to ask for.")
         elif goal not in NUMBERS:
             raise No("--for has to be one of: %s, or new." % ", ".join(NUMBERS))
         elif goal not in k.can:
             raise No("A change of this kind (%s) can't move %s. Look at: %s" % (kind, NUMBERS[goal].words, NUMBERS[goal].where))
         lost = self.failures(now - REST, goal)
-        if len(lost) >= FOR_ONE:
+        if alone and len(lost) >= FOR_ONE:
             raise No("%s has failed %d times this week (%s). It rests until %s. Think of something else, or tell the owner." % (
                 goal, len(lost), "; ".join(t["what"] for t in lost), stamp(lost[-FOR_ONE]["ended"] + REST)))
         mine = self.table("kind = ? and at > ?", kind, now - DAY)
-        if len(mine) >= k.a_day:
+        if alone and len(mine) >= k.a_day:
             raise No("The budget is used up: %d of kind %s in 24 hours. The next one from %s." % (k.a_day, kind, stamp(mine[-k.a_day]["at"] + DAY)))
-        if over := self.table("kind = ? and ended > ?", kind, now - k.pause):
+        if alone and (over := self.table("kind = ? and ended > ?", kind, now - k.pause)):
             raise No("A pause first: the next one from %s." % stamp(over[-1]["ended"] + k.pause))
         for t in self.table("kind = ? and at > ?", kind, now - 30 * DAY):
             if t["what"] == what and t["state"] == "undone" and t["verdict"] != "by hand":
@@ -197,7 +199,7 @@ class Trials:
             raise No("Boop says nothing at the moment, so nobody could see if the change helps.")
         if kind == "setting" and "tuned" not in last:
             raise No("The program on Boop is too old to change settings while it runs.")
-        before = self.stretch(kind)
+        before = {x: first["before"][x] for x in ("begin", "end", "build")} if first else self.stretch(kind)
         values = self.h.measure(**before)
         if len(self.h.pulses(**before)) < 15 or goal != "new" and goal not in values:
             raise No("There are too few numbers from before: %s. Wait a little." % ("it takes 15 minutes" if goal == "new" else "%s needs %d minutes, taps or calls" % (goal, NUMBERS[goal].need)))
@@ -205,8 +207,19 @@ class Trials:
             raise No("%s is good already. Nothing to repair there." % say(goal, values[goal][0]))
         return dict(before, numbers={k: v for k, v in values.items() if k in KINDS[kind].can})
 
+    def makes_room(self, t, kind):
+        """A program that is still being watched goes when the next one is ready, unless something speaks against it already: then it has to go back first, and that counts."""
+        return t["kind"] == kind == "program" and t["state"] == "open" and not self.visit() and self.verdict(t)[0] != "back"
+
+    def proven(self, runs):
+        """The last program that proved itself: the one that runs, or, while that one is still being watched, the one before it."""
+        t = self.open()
+        return t["back"] if t and t["kind"] == "program" else runs
+
     def add(self, kind, goal, what, why, back, before):
         now = self.now()
+        if t := self.open():
+            self.end(t, "undone", "by hand", "%s took its place" % what)
         self.h.ask("insert into trial(at, kind, goal, what, why, back, before, state, begun) values(?,?,?,?,?,?,?,'new',?)", now, kind, goal, what, why[:300], back, json.dumps(before), now)
         return self.open()
 
@@ -360,7 +373,8 @@ class Trials:
 
     def words(self):
         now, lines, names = self.now(), [self.short()], {"program": "programs", "brain": "changes of the brain", "setting": "settings"}
-        lines.append("Left for the next 24 hours: %s. Failures: %d of %d." % (", ".join("%d of %d %s" % (v, KINDS[k].a_day, names[k]) for k, v in self.left().items()), len(self.failures(now - DAY)), IN_ALL))
+        lines.append("Failures in 24 hours: %d of %d. Whoever works with the owner never waits. For a helper who comes by alone there are left: %s." % (
+            len(self.failures(now - DAY)), IN_ALL, ", ".join("%d of %d %s" % (v, KINDS[k].a_day, names[k]) for k, v in self.left().items())))
         if kept := [v for _, v in self.h.ask("select name, value from setting")]:
             lines.append("Settings that stayed: %s" % ", ".join(kept))
         for t in self.table("state in ('kept', 'undone')")[-8:]:
@@ -378,18 +392,19 @@ def ago(seconds):
     return "%d minutes" % (seconds / 60) if seconds < 5400 else "%d hours" % round(seconds / HOUR)
 
 
-def quiet_moment(status, tracker, kind="program", hours=PUT, urgent=False):
-    """Raises No when somebody needs Boop right now. urgent: he crashes, so he is no help to anybody anyway."""
+def quiet_moment(status, tracker, kind="program", hours=None, urgent=False):
+    """Raises No when somebody needs Boop right now. hours: only between them, and long after the last touch, for what nobody waits for: a helper who comes by alone, the way back.
+    urgent: he crashes, so he is no help to anybody anyway."""
     now = tracker.now()
     if status.get("robot") in ("listening", "speaking"):
         raise No("He is talking with somebody.")
     if status.get("next") and 0 < status["next"] - now < (900 if kind == "program" else 120):
         raise No("Something rings in a few minutes.")
     if kind == "program" and not urgent:
-        if not hours[0] <= time.localtime(now).tm_hour < hours[1]:
+        if hours and not hours[0] <= time.localtime(now).tm_hour < hours[1]:
             raise No("It is late. Boop is left alone until %d AM." % hours[0])
-        if any(p.get("touches") for p in tracker.pulses(now - 600)):
-            raise No("Somebody has touched him in the last ten minutes.")
+        if any(p.get("touches") for p in tracker.pulses(now - (600 if hours else 60))):
+            raise No("Somebody has touched him in the last ten minutes." if hours else "Somebody touches him right now. Try again in a minute.")
 
 
 # ---------------------------------------------------------------- programs
@@ -450,8 +465,8 @@ def ready(program=BUILT, folder=SHELF):
     return m
 
 
-def shelve(program, folder=SHELF):
-    """Keeps a program and its debugging file, so there is a way back, and a crash can be read. The last six."""
+def shelve(program, folder=SHELF, back=""):
+    """Keeps a program and its debugging file, so there is a way back, and a crash can be read. The last six, and the one that the way back needs, however old it is."""
     folder.mkdir(parents=True, exist_ok=True)
     to = folder / (mark(program).split(" ")[-1] + ".bin")
     if not to.exists():
@@ -460,7 +475,7 @@ def shelve(program, folder=SHELF):
         if elf.exists():
             with open(elf, "rb") as f, gzip.open(to.with_suffix(".elf.gz"), "wb", 4) as g:
                 shutil.copyfileobj(f, g, 1 << 20)
-    for old in sorted(folder.glob("*.bin"), key=lambda p: p.stat().st_mtime)[:-6]:
+    for old in sorted((p for p in folder.glob("*.bin") if p.stem != back.split(" ")[-1]), key=lambda p: p.stat().st_mtime)[:-6]:
         old.unlink()
         old.with_suffix(".elf.gz").unlink(missing_ok=True)
     return to
@@ -594,13 +609,14 @@ def main(words):
             m, last = ready(), tracker.last()
             before = trials.may("program", a.goal, m)
             hands_off(trials, last["build"].split(" ")[-1])
-            quiet_moment(status(), tracker)
+            quiet_moment(status(), tracker, hours=PUT if trials.visit() else None)
             if last["build"] == m:
                 raise No("He has %s already." % m)
-            if not (SHELF / (last["build"].split(" ")[-1] + ".bin")).exists():
-                raise No("There is no way back: %s.bin is missing in %s." % (last["build"].split(" ")[-1], SHELF))
-            new = shelve(BUILT)
-            t = trials.add("program", a.goal, m, a.why, last["build"], before)
+            back = trials.proven(last["build"])
+            if not (SHELF / (back.split(" ")[-1] + ".bin")).exists():
+                raise No("There is no way back: %s.bin is missing in %s." % (back.split(" ")[-1], SHELF))
+            new = shelve(BUILT, back=back)
+            t = trials.add("program", a.goal, m, a.why, back, before)
             print("Boop gets %s instead of %s. About two minutes ..." % (m, last["build"]), flush=True)
             good = install(new)
             return started(trials, t, good, "see data/install.log")

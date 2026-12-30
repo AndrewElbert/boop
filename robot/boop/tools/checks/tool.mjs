@@ -25,6 +25,7 @@ export async function boop(sample = true, seed = 7) {
     ...b, log,
     run(seconds) { let sent = 0, n = 0; for (let i = 0; i < Math.max(1, Math.round(seconds * 30)); i++) ms += 33.4, n++, sent += b.wasm.frame(ms, start + (ms - 1000) / 1000); return sent / n / 76800; },
     skip(seconds) { let sent = 0, n = 0; for (let i = 0; i < seconds * 10; i++) ms += 100, n++, sent += b.wasm.frame(ms, start + (ms - 1000) / 1000); return sent / n / 76800; },        // the same with fewer pictures, for long times. The real one sleeps in this rhythm
+    shares(seconds, step) { return Array.from({ length: Math.round(seconds * 1000 / step) }, () => (ms += step, b.wasm.frame(ms, start + (ms - 1000) / 1000) / 76800)); },         // the part of the glass that each of the pictures paints, with one every "step" ms
     later(seconds) { start += seconds, o.run(.3); },                            // only the clock moves on
     tap(x, y) { b.wasm.touch(x, y, 1), o.run(.07), b.wasm.touch(x, y, 0), o.run(.07); },
     drag(x0, y0, x1, y1, s = .2) { const n = Math.max(2, Math.round(s * 30)); for (let i = 0; i <= n; i++) b.wasm.touch(Math.round(x0 + (x1 - x0) * i / n), Math.round(y0 + (y1 - y0) * i / n), 1), o.run(.03); b.wasm.touch(x1, y1, 0), o.run(.03); },

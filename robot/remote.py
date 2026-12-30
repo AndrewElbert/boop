@@ -28,6 +28,7 @@ from pathlib import Path
 
 import health
 import monitor
+import outings
 import panel
 import spotify
 import web
@@ -44,7 +45,7 @@ FILES = {"/": ("remote.html", "text/html; charset=utf-8"), "/screen": ("screen.h
 POLICY = ("default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; img-src data: 'self'; connect-src 'self' ws:; "
           "manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 PULSE = {"build", "up", "why", "crashes", "seconds", "pictures", "work", "worst", "page", "touches", "answer", "slowest", "lost", "stuck", "inside", "lowest", "outside", "saves", "battery", "plugged", "wifi", "light", "dark",
-         "block", "dma", "dma_low", "mode", "tuned", "cost", "channel"}
+         "block", "dma", "dma_low", "mode", "tuned", "cost", "channel", "own", "thief", "took", "tired"}
 log = logging.getLogger("remote")
 
 
@@ -54,6 +55,16 @@ button{{font:700 20px system-ui;width:100%;padding:18px;margin:14px 0;border:0;b
 <h2>The robot's personality</h2><p>Copy it. Then open the StackChan World app, go to your robot's Personality (Set agent character), delete the old text, paste this one and save.</p>
 <button id="b">Copy the text</button><textarea id="t" readonly>{text}</textarea>
 <script>b.onclick=()=>{{t.focus();t.select();t.setSelectionRange(0,t.value.length);b.textContent=document.execCommand("copy")?"Copied. Now paste it in the app.":"Hold a finger on the text, Select all, Copy";}}</script></html>"""
+
+
+def small(message):
+    """A message for Boop: every byte of it goes through his chip."""
+    return json.dumps(message, ensure_ascii=False, separators=(",", ":"))
+
+
+def on_foot(stop):
+    """(Porter, 7) -> Porter, 7 min"""
+    return "%s, %d\u00a0min" % stop if stop else ""
 
 
 def key_of(folder, new=False, name="remote.key"):
@@ -91,7 +102,8 @@ class Remote:
         self.health = self.tries = None                           # the notebook of all days (health.py) and what was tried (trials.py), when there is one
         self.did, self.report, self.told = None, 0.0, None        # the last tool that worked for him, his last report, and what the pages about his health were told
         self.gone, self.here = {"line": 0, "cloud": 0}, time.time()                 # since when a line is gone, 0 while it is there; since when his line is there
-        self.facts, self.facts_at = None, 0.0                     # what the headline has to know from the notebook
+        self.facts, self.facts_at, self.asking = None, 0.0, asyncio.Lock()          # what the headline has to know from the notebook
+        self.asked = -1e9                                         # when somebody has asked for something for the last time, with a word or a finger
         powers.morning.listeners.append(self._words)
         self.nerve.listeners.append(self._robot)
         room.listeners.append(lambda style, text: self._talk("mac", text))
@@ -128,6 +140,7 @@ class Remote:
         log.info("Boop asked where this Mac lives. %s", "It knows now" if self.nerve.write(home) else "The cable did not take the answer")
 
     def _used(self, tool, given, took=0):
+        self.asked = time.monotonic()
         self._talk("tool", tool)
         page = panel.page_for(tool, given, (self.powers.spots.screen(self.store.now()) or {}).get("name", ""))
         if page and self.sunrise < time.monotonic() - took - 0.1:                                # when this answer brought the words for today, too, the sunrise stays
@@ -137,10 +150,13 @@ class Remote:
         self.did = {"name": tool, "took": round(took, 1), "good": not health.FAULTS.search(text), "at": round(time.time())}
 
     async def _facts(self):
-        """Every 20 seconds, and after each of his reports: what the two big words of the window about him have to know from the notebook."""
-        if self.tries and (time.time() - self.facts_at > 20 or self.facts_at < self.report):
-            self.facts_at = time.time()
-            self.facts = await asyncio.to_thread(lambda: monitor.note(self.tries, monitor.slow(self.tries)))
+        """What the two big words of the window about him have to know from the notebook. Every 20 seconds while such a page is open, and after each of his reports, also when nobody looks: that is when
+        it is noted since when he is well. It runs beside the loop: with a month in the notebook it takes half a second, and Boop's own line must not wait for it."""
+        async with self.asking:                                   # a page that has just come waits for the look that is on its way, instead of going without
+            if self.tries and ("health" in self.open.values() and time.time() - self.facts_at > 20 or self.facts_at < self.report):
+                self.facts_at = time.time()
+                self.facts = await asyncio.to_thread(lambda: monitor.note(self.tries, monitor.slow(self.tries)))
+                self.changed.set()
 
     def moment(self):
         """What he does right now, for the pages about his health, and the headline (monitor.py). Never what somebody said. It goes out only when it changes, so a quiet hour costs nothing."""
@@ -169,7 +185,13 @@ class Remote:
 
     def _boop(self, message, to=None):
         from websockets.asyncio.server import broadcast
-        broadcast(self._boops() if to is None else to, json.dumps(message, ensure_ascii=False))
+        broadcast(self._boops() if to is None else to, small(message))
+
+    def _waits(self, subject):
+        """While he speaks his chip has the least time, and a message makes him draw the whole page again: what came by itself waits until he has finished, and then only the newest of it goes out.
+        Never late: alarms and timers, and what somebody has just asked for (only the big picture of an album is). A turn that the cloud never ends holds nothing up for longer than 45 seconds."""
+        n, now = self.nerve, time.monotonic()
+        return n.state == "speaking" and now - n.since < 45 and subject not in ("ring", "timers", "hello") and (now - self.asked > 2 or subject == "cover")
 
     def line_of_boop(self):
         """The line to the real robot, or None. A new one means that he may have started again."""
@@ -296,22 +318,35 @@ class Remote:
         self.jobs.add(job)
         job.add_done_callback(self.jobs.discard)
 
+    def _near(self, f):
+        """How to get there: the T stop next to each of the picks whose place is known. Nobody has to be asked for these, so they are there from the first moment."""
+        rows = f["rows"][:9] + f["also"]
+        for r in rows:
+            if r["at"] and "way" not in r:
+                r["way"] = on_foot(outings.stop(r["at"]))
+        return rows
+
     async def _ways(self, f):
-        """How to get there: the T stop next to each of the picks. The map service wants no more than one question a second."""
-        for r in f["rows"][:9] + f["also"]:
+        """The others have only an address. The map service wants no more than one question a second, so this takes a while.
+        They go out all together: each change of this list is 4 kB for Boop, and just then he reads it out."""
+        found = []
+        for r in self._near(f):
             if "way" not in r:
                 try:
-                    found = await self.powers.outings.stop_of(r)
+                    found.append((r, on_foot(await self.powers.outings.stop_of(r))))
                 except Exception:
-                    found = None
-                r["way"] = "%s, %d\u00a0min" % found if found else ""
-                self.changed.set()
-                await asyncio.sleep(0 if r["at"] else 1.2)
+                    found.append((r, ""))
+                await asyncio.sleep(1.2)
+        for r, way in found:
+            r["way"] = way
+        self.changed.set()
 
     def weekend(self, now):
         """The posters: what somebody has just asked for, otherwise the weekend."""
         last = self.powers.outings.last
         f = last if last and time.time() - last["at"] < 2700 else self.picks or last
+        if f and self._boops():
+            self._near(f)
         if f and f is last and self._boops() and any("way" not in r for r in f["rows"][:9]) and not f.get("walking"):
             f["walking"] = True                                 # look for the stops in the background, once
             self.keep(self._ways(f))
@@ -326,9 +361,10 @@ class Remote:
             log.info("the phone page is on port %d", PORT)
             while not stop.is_set():
                 self.changed.clear()
-                for look in (self._weather, self._trains, self._alerts, self._outings, self._morning):
+                begin = time.monotonic()
+                for look in (self._weather, self._trains, self._alerts, self._outings, self._morning, self._facts):
                     self.keep(look())
-                if self.open:
+                if any(role not in ("boop", "robot", "health") for role in self.open.values()):
                     state = self.state()
                     text = json.dumps(state, ensure_ascii=False, sort_keys=True)
                     if text != self.last:
@@ -338,23 +374,21 @@ class Remote:
                         self.painted = self.spotify.picture["id"]
                         self._send(self._cover())
                 sick = [c for c, role in self.open.items() if role == "health"]
-                if sick or self.facts_at < self.report:         # after each report also when nobody looks: that is when it is noted since when he is well
-                    await self._facts()
                 told = self.moment()                            # also when nobody looks: it keeps the time when a line went away
-                if sick and self.told != told:
+                if sick and self.told != told and (self.facts or not self.tries):         # the first look into the notebook is still on its way: a page without a headline would only flicker
                     self.told = told
                     from websockets.asyncio.server import broadcast
                     broadcast(sick, json.dumps(dict(told, now=time.time())))
                 if self._boops():
                     for m in panel.everything(self):
-                        if self.shown.get(m["t"]) != m:
+                        if self.shown.get(m["t"]) != m and not self._waits(m["t"]):
                             self.shown[m["t"]] = m
                             self._boop(m)
                 waits = [asyncio.ensure_future(self.changed.wait()), asyncio.ensure_future(stop.wait())]
                 await asyncio.wait(waits, timeout=1.0, return_when=asyncio.FIRST_COMPLETED)
                 for w in waits:
                     w.cancel()
-                await asyncio.sleep(0.2)                       # at most five times a second
+                await asyncio.sleep(max(0.02, begin + 0.2 - time.monotonic()))            # at most five times a second. But the first thing that happens goes out at once: a finger waits for it
 
     def _page(self, connection, request):
         from websockets.datastructures import Headers
@@ -394,6 +428,9 @@ class Remote:
                     self.keep(old.close())
             elif len(self.open) >= 12:
                 return await connection.close(4408, "too many pages")
+            # asyncio wants small messages to leave at once (TCP_NODELAY), but on macOS it forgets the lines that come in: Python does not know their protocol there. Then the second of two
+            # messages waits for the receipt of the first, and Boop's chip may take 250 ms to send one
+            connection.transport.get_extra_info("socket").setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             self.open[connection] = role = "robot" if robot else first.get("role") if first.get("role") in ("screen", "boop", "health") else "phone"
             if robot:
                 log.info("Boop's own screen is on the line")
@@ -404,7 +441,7 @@ class Remote:
                 if len(self._boops()) == 1:
                     self.shown = {m["t"]: m for m in now}
                 for m in now:
-                    await connection.send(json.dumps(m, ensure_ascii=False))
+                    await connection.send(small(m))
                 self.changed.set()
             elif role == "health":
                 await self._facts()
@@ -415,7 +452,7 @@ class Remote:
                 if self.spotify.picture:
                     await connection.send(json.dumps(self._cover()))
             async for raw in connection:
-                if len(self.jobs) < 25:                         # 20 wishes of the phone page, and the five looks around
+                if robot or len(self.jobs) < 26:                # 20 wishes of the phone page, and the six looks around. Boop's own words get through even beside a phone page that hangs
                     self.keep(self._answer(connection, raw))
         except ConnectionClosed:
             pass
@@ -439,6 +476,8 @@ class Remote:
             work = getattr(self, "do_" + name, None) if re.fullmatch(r"[a-z]{2,12}", name) and (role != "robot" or name in self.MAY) else None
             text = await work(m) if work else "I don't know that button."
             good = bool(work)
+            if name not in ("felt", "pulse"):                   # those two he sends by himself
+                self.asked = time.monotonic()
         except Sorry as e:
             text, good = str(e), False
         except (ValueError, AttributeError, TypeError, KeyError) as e:
@@ -471,9 +510,11 @@ class Remote:
 
     async def do_pulse(self, m):
         """How it feels from the inside, once a minute: pictures, memory, battery, crashes. For 'robot status' and 'robot pulse'."""
-        p = {k: v[:40] if isinstance(v, str) else v for k, v in m.items() if k in PULSE and isinstance(v, (int, float, str)) or k in ("stacks", "load") and isinstance(v, list) and len(v) < 9}
+        p = {k: v[:40] if isinstance(v, str) else v for k, v in m.items() if k in PULSE and isinstance(v, (int, float, str)) or k in ("stacks", "load", "tight") and isinstance(v, list) and len(v) < 9}
+        if isinstance(v := m.get("voice"), list) and len(v) == len(health.TALK) and all(isinstance(x, int) and not isinstance(x, bool) for x in v):          # how he spoke: only in a minute in which somebody talked to him
+            p["talk"] = dict(zip(health.TALK, v), way="websocket" if m.get("way") == "websocket" else "udp")
         before = self.pulses[-1] if self.pulses else {}
-        if p.get("crashes", 0) > before.get("crashes", 0):
+        if p.get("crashes", 0) > before.get("crashes", 0) and (before or p.get("up", 0) < 120 and p.get("why") in ("crash", "stuck", "weak")):            # the first report after a start of this brain also counts what was long ago
             log.warning("Boop's program has crashed and started again: %s", p.get("why"))
         if isinstance(m.get("steps"), list) and len(m["steps"]) < 12:               # how much memory was free at each stage of the start: only in the first report
             p["steps"] = [v for v in m["steps"] if isinstance(v, (int, float))]

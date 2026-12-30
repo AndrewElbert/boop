@@ -16,10 +16,15 @@ using namespace boop;
 
 #ifndef STRIPS
 #define STRIPS 2                                                                // while one strip is on its way to the display, the next one is painted
-#define ROWS 10
+#define ROWS 20
 #endif
 
+// What the program is doing: simulator/slow/slow.c watches this place, and gives the missing lines of the caches to the right picture
+extern "C" { volatile uint32_t slow_note; }
+
 namespace {
+enum { BEGINS = 1, PAINTS, STRIP_SENT, BELONGS };
+void note(uint32_t what, uint32_t v = 0) { slow_note = what << 24 | v; }
 constexpr int STRIP = WIDE_PX * ROWS * 2;                                       // bytes
 // ---------------------------------------------------------------- the robot around the screen: here it only counts
 struct Counts : Host {
@@ -36,6 +41,7 @@ uint16_t* glass;                                                                
 double now_ms = 1000;
 bool started = false;
 int pixels;
+bool on_the_robot = false;                                                      // the tape of a day: nobody looks at the pictures, and a strip goes out as it is
 
 // The cable carries 40 million bits a second, one strip after the other. Nobody has to wait for it here: the time that the chip would wait is only added up
 int64_t skipped = 0, cable_free = 0;
@@ -45,8 +51,11 @@ void wait(lv_display_t*) { if (const int64_t left = cable_free - clock_us(); lef
 void flush(lv_display_t*, const lv_area_t* a, uint8_t* px)
 {
     const int w = lv_area_get_width(a);
-    for (int y = a->y1; y <= a->y2; y++, px += w * 2) memcpy(glass + y * WIDE_PX + a->x1, px, size_t(w) * 2);
-    pixels += int(lv_area_get_size(a));
+    if (!on_the_robot) {
+        lv_draw_sw_rgb565_swap(px, lv_area_get_size(a));                        // the display wants the upper half of a color first, whoever compares the pictures the lower one
+        for (int y = a->y1; y <= a->y2; y++, px += w * 2) memcpy(glass + y * WIDE_PX + a->x1, px, size_t(w) * 2);
+    }
+    pixels += int(lv_area_get_size(a)), note(STRIP_SENT, lv_area_get_size(a));
     cable_free = clock_us() + lv_area_get_size(a) * 16 / 40 + 30;               // 30: the display must be told where the strip goes
 }
 
@@ -58,16 +67,18 @@ void read_finger(lv_indev_t*, lv_indev_data_t* data)
 
 // ---------------------------------------------------------------- what it costs
 struct Cost { int n; double tick, draw, worst, px, whole, slowest; int late; };  // whole: until the last strip is on the glass. late: longer than 40 ms
-Cost cost[PAGES + 3];                                                           // for every screen, then pop-ups, then asleep
-char worst_at[PAGES + 3][60];
+enum { POP_UP = PAGES, ASLEEP_NOW, NONE_YET, IN_A_TALK, KINDS };
+Cost cost[KINDS];                                                               // for every screen, then pop-ups, then asleep, then the face in a talk
+char worst_at[KINDS][60];
 char last[60] = "the start";
-int least_inside = 1 << 30, stack_left = 0;
+int least_inside = 1 << 30;
 
 double ms_since(int64_t from) { return double(esp_timer_get_time() - from) / 1000; }                     // not the cycle counter: the simulator runs that one six times too slowly
 
 double between = 0;                                                             // what there was to do since the last picture. On the robot the next picture waits for it: a message can open a whole screen
 template <class F> bool also(const char* what, F&& f)
 {
+    note(BEGINS);
     const int64_t from = esp_timer_get_time();
     const bool good = f();
     const double ms = ms_since(from);
@@ -82,16 +93,19 @@ void frame(double step, double epoch)                                           
     now_ms += step, pixels = 0;
     const float dt = started ? float((now_ms - before) / 1000) : 0.016f;        // exactly as web/host.cpp does it, or Boop would look around at other moments
     started = true;
+    note(BEGINS);
     const int64_t a = esp_timer_get_time(), start = clock_us();
     app->tick(dt, uint32_t(epoch + (now_ms - 1000) / 1000));
     const double think = ms_since(a) + between;
     const int64_t b = esp_timer_get_time();
+    note(PAINTS);
     lv_timer_handler();
     const double draw = ms_since(b);
     wait(nullptr);
     const double whole = double(clock_us() - start) / 1000 + between;
     between = 0;
-    const int which = app->busy() ? PAGES : app->life.asleep() ? PAGES + 1 : app->page() < PAGES ? app->page() : PAGES + 2;
+    const int which = app->busy() ? POP_UP : app->life.asleep() ? ASLEEP_NOW : app->page() == FACE && app->life.mode() != Life::IDLE ? IN_A_TALK : app->page() < PAGES ? int(app->page()) : int(NONE_YET);
+    note(BELONGS, uint32_t(which));
     Cost& c = cost[which];
     c.n++, c.tick += think, c.draw += draw, c.px += pixels, c.whole += whole, c.late += whole > 40;
     if (whole > c.slowest) c.slowest = whole;
@@ -112,7 +126,7 @@ static void play(void*)
     lv_init();
     lv_tick_set_cb([] { return uint32_t(now_ms); });
     lv_display_t* d = lv_display_create(WIDE_PX, HIGH_PX);
-    lv_display_set_color_format(d, LV_COLOR_FORMAT_RGB565);
+    lv_display_set_color_format(d, LV_COLOR_FORMAT_RGB565_SWAPPED);             // as in stackchan_display.cc
     lv_display_set_theme(d, nullptr);
     lv_obj_remove_style_all(lv_screen_active());
     lv_display_set_buffers(d, strip, STRIPS > 1 ? strip + STRIP : nullptr, STRIP, LV_DISPLAY_RENDER_MODE_PARTIAL);
@@ -150,6 +164,8 @@ static void play(void*)
             snprintf(last, sizeof last, "%s", line + 8);
         } else if (sscanf(line, "start %d %lf", &a, &epoch) == 2) app->begin(host, uint32_t(a));
         else if (sscanf(line, "touch %lf %lf %d", &x, &y, &c) == 3) also(line, [&] { return app->touch(int(x), int(y), c != 0), true; });
+        else if (!strcmp(line, "day")) on_the_robot = true;
+        else if (sscanf(line, "loud %lf", &x) == 1) app->loud(float(x));
         else if (sscanf(line, "dark %d", &a) == 1) also(line, [&] { return app->dark(a != 0), true; });
         else if (!strncmp(line, "sunrise", 7)) also(line, [] { return app->dark(false), app->go(FACE), app->again = true, app->go(WORDS_PAGE), true; });
         else wrong++, printf("WRONG unknown line: %.60s\n", line);
@@ -160,9 +176,9 @@ static void play(void*)
     printf("RESULT pictures %d frames %d wrong %d seconds %.1f\n", pictures, frames, wrong, took);
     printf("RESULT stack: %u bytes were never used\n", unsigned(uxTaskGetStackHighWaterMark(nullptr)));
     printf("RESULT memory inside: %d before, %d at the least, so up to %d used. Outside: %d used\n", inside0, least_inside, inside0 - least_inside, outside0 - int(heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM)));
-    for (int i = 0; i < PAGES + 3; i++) if (cost[i].n) {
+    for (int i = 0; i < KINDS; i++) if (cost[i].n) {
         const Cost& c = cost[i];
-        const char* name = i < PAGES ? ABOUT[i].name : i == PAGES ? "pop-up or panel" : i == PAGES + 1 ? "asleep" : "none";
+        const char* name = i < PAGES ? ABOUT[i].name : i == POP_UP ? "pop-up or panel" : i == ASLEEP_NOW ? "asleep" : i == IN_A_TALK ? "in a talk" : "none";
         printf("RESULT %-16s %5d pictures  think %6.2f ms  draw %6.2f ms  cable %5.1f ms  whole %5.1f ms  slowest %5.1f ms, %3d over 40  most work %6.1f ms (%s)\n", name, c.n, c.tick / c.n, c.draw / c.n, c.px / c.n * 16 / 40000.0,
                c.whole / c.n, c.slowest, c.late, c.worst, worst_at[i]);
     }

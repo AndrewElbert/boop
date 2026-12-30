@@ -36,6 +36,7 @@ public:
     int pick(int n) { return int(any(0, float(n) - 0.001f)); }                   // one of n, by chance
     void lift();
     void dark(bool on);                         // lights off: it falls asleep after a while
+    void hears();                               // something is to be heard in the room, so somebody may be there. Once a second at the most
     void wake();
     enum Tune : uint8_t { SILENT, SOFT, BEAT };                                  // soft: headphones, but nothing to nod to
     void music(Tune t);
@@ -47,17 +48,19 @@ public:
     Sleep sleep;
     bool asleep() const { return shows_ == ASLEEP; }
     bool dreamy() const { return drowsy_ > 0; }
+    bool naps() const { return quiet_ > NAP; }  // by day, when nobody has been there for ten minutes: its eyes are shut and its head stands still. A sound in the room is enough to wake it
     Ink glow() const;                           // a color for the lights on the body, 0 is off
     void head(float& yaw, float& pitch) const;  // where the head would like to turn, in degrees
 
 private:
+    static constexpr float NAP = 600;           // seconds
     struct Act { Feeling f; float seconds; };
     Act acts_[5];
     int act_n_ = 0;
     Mode mode_ = IDLE;
     Feeling feeling_ = NEUTRAL, shows_ = NEUTRAL, before_ = NEUTRAL;
     Hat hat_ = NO_HAT, own_hat_ = NO_HAT;
-    float time_ = 0, feeling_left_ = 0, since_ = 0, mode_since_ = 0;
+    float time_ = 0, feeling_left_ = 0, since_ = 0, mode_since_ = 0, breath_ = 0;                // breath_: where in his breath he is
     float blink_in_ = 2, blink_t_ = -1; int blinks_ = 0;
     float gaze_in_ = 1, gaze_x_ = 0, gaze_y_ = 0;
     float idle_in_ = 20, toss_in_ = 0;
@@ -66,7 +69,7 @@ private:
     Tune music_ = SILENT;
     float finger_x_ = 0, finger_y_ = 0, finger_t_ = 0, pet_t_ = 0, turn_x_ = 0, tune_ = 0;
     int turns_ = 0, way_ = 0, pokes_ = 0, boops_ = 0, hurt_ = 0;
-    float turns_t_ = 0, poke_t_ = 0, drowsy_ = 0, awake_ = 0;
+    float turns_t_ = 0, poke_t_ = 0, drowsy_ = 0, awake_ = 0, quiet_ = 0, peek_ = 0;             // quiet_: nobody has wanted anything for so long, and nothing was to be heard
     uint32_t seed_ = 1;
 
     float any(float a, float b);

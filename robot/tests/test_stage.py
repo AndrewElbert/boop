@@ -17,6 +17,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import tidy
 import time
 import types
 import wave
@@ -463,6 +464,21 @@ async def test_puppet():
     await asyncio.sleep(3.5)
     quiet, s = len(stage.log) == mark, final(stage.log)
     check("it holds still while somebody has the remote", quiet and s["yawServo"]["angle"] == -400 and s["leftRgbColor"] == "#990000" and s["leftEye"]["weight"] == 70)
+    # he looks around: first the eyes, a moment later the head. Whoever takes the remote in between must win: he used to turn the head away again
+    began, look, wrong = asyncio.Event(), stage.look, []
+    async def seen(*where):
+        if where: began.set()
+        return await look(*where)
+    stage.look = seen
+    await puppet.set(feel="neutral")
+    for n in range(12):
+        began.clear(); await began.wait(); await asyncio.sleep(0.015 * n)
+        await puppet.set(yaw=-40 if n % 2 else 40); await stage.flush(); await asyncio.sleep(1)
+        if abs(final(stage.log)["yawServo"]["angle"]) != 400: wrong.append("%.3f" % (0.015 * n))
+    stage.look = look
+    await puppet.set(feel="angry")                                  # as before: the next checks count on it
+    check("the remote wins, also in the middle of a look around", not wrong, "he turned away again when it came so many seconds after the eyes: %s" % ", ".join(wrong))
+    mark = len(stage.log)
     await asyncio.sleep(30)
     s = final(stage.log)
     check("then it lives on, and keeps the chosen light", len(stage.log) > mark + 5 and s["leftRgbColor"] == "#990000")

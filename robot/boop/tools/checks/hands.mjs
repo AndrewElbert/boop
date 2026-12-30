@@ -153,9 +153,17 @@ const hold = (b, x, y, pictures) => { for (let i = 0; i < pictures; i++) b.wasm.
   // what is new is uncovered from one side: no piece of it is there before, also not where a row was pressed or the page under it has news
   const g = await boop(), early = []; let was;
   const still = (x1, y1) => { const now = g.pixels(); for (let y = 45; y < y1; y++) for (let x = 0; x < x1; x++) if (now[(y * 320 + x) * 4] !== was[(y * 320 + x) * 4]) return false; return true; };
-  g.open("Weekend"), g.run(1), g.wasm.touch(160, 142, 1), g.run(.07), was = g.pixels().slice(), g.message({ t: "show", page: "Music" }), g.run(.03), g.wasm.touch(160, 142, 0), early.push(still(165, 240), still(320, 240));
-  g.open("Trains"), g.run(1), was = g.pixels().slice(), g.message(TROUBLE), g.run(.03), early.push(still(320, 130), still(320, 240));
+  g.open("Weekend"), g.run(1), g.wasm.touch(160, 142, 1), g.run(.07), was = g.pixels().slice(), g.message({ t: "show", page: "Music" }), g.run(.06), g.wasm.touch(160, 142, 0), early.push(still(165, 240), still(320, 240));
+  g.open("Trains"), g.run(1), was = g.pixels().slice(), g.message(TROUBLE), g.run(.06), early.push(still(320, 130), still(320, 240));
   check("a new page and a pop-up are uncovered from their side, and no piece of them is there before", early.join() === "true,false,true,false", early);
+  // to make a screen takes the robot as long as to paint the half of it, so one picture never does both, and none of those after it gets a whole page to paint
+  const v = await boop(), heavy = [], see = (name, parts, most = .4) => { const at = parts.findIndex(p => p > (most < 1 ? .2 : .9)); if (at < 1 || parts[at - 1] > .001 || Math.max(...parts) > most) heavy.push([name, at, ...parts.slice(at < 1 ? 0 : at - 1, at + 6).map(p => +p.toFixed(3))]); v.run(1); };
+  for (const page of [...PAGES.slice(1), "Face"]) v.message({ t: "show", page }), see(page, v.shares(.3, 33));
+  v.wasm.touch(40, 18, 1), v.run(.07), v.wasm.touch(40, 18, 0), see("a tap on the clock", v.shares(.3, 33));
+  v.message(TROUBLE), see("a warning", v.shares(.3, 33)), v.tap(160, 214), v.open("Face"), v.message({ t: "notices", rows: [] }), v.run(1);
+  v.message({ t: "ring", id: "r", what: "x", kind: "timer" }), see("over the big face", v.shares(.3, 33), 1), v.message({ t: "ring", id: "" }), v.run(9);
+  v.wasm.dark(1), see("the night colors", v.shares(16, 33), 1), v.wasm.dark(0), see("and those of the day", v.shares(2, 33), 1);
+  check("a screen is made in one picture, and only the next one begins to paint it", !heavy.length, heavy);
   // two things at once: the page changes while a pop-up is still coming, and a finger pulls a page that is still coming
   const RING = { t: "ring", id: "r", what: "Pasta", kind: "timer" }, under = (b, y) => b.pixels().slice(320 * y * 4), calm = await boop(), left = [];
   calm.open("Trains"), calm.run(1.5); const page = under(calm, 45); calm.message(RING), calm.run(.9); const pop = under(calm, 130);

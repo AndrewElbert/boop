@@ -31,6 +31,7 @@ public:
     void pet(bool on) { drop({HAND, on}); }
     void shake() { drop({SHAKEN}); }
     void dark(bool on) { drop({DARK, on}); }
+    void hears() { drop({HEARS}); }                         // something is to be heard in the room
     void photo(bool on) { photo_ = on; }                    // somebody else shows a picture on top of ours, so ours rests
     bool news(const char* json);                            // a message, see read.cpp. false: it is no JSON, or there is no room
     bool news(cJSON* m);                                    // the same, taken apart already. When it returns true, it belongs to the box
@@ -45,15 +46,18 @@ public:
     struct Pace {                                           // times in microseconds
         Mode mode = AWAKE;                                  // what Boop did for most of this time
         int pictures = 0, average = 0, worst = 0;           // the work for a picture, without waiting for the cable, and the worst one
+        int own = 0, thief = -1, took = 0;                  // of the worst one: how much was its own work, who of beside() had the chip for the longest time meanwhile, and how long
         PageId page = FACE;                                 // on which screen that was
         int touches = 0, answer = 0, slowest = 0;           // a finger came or went, and so long it took until the picture with the answer was drawn
         int lost = 0, stuck = 0;                            // notes that found no room; strips that never arrived
     };
     Pace pace();                                            // since the last question
+    static constexpr int BESIDE = 7;
+    void beside(const TaskHandle_t (&tasks)[BESIDE]);       // who else wants the chip. nullptr: that place is empty
     bool rings_within(int seconds) const { const uint32_t at = rings_, now = now_; return at && now && at < now + uint32_t(seconds); }          // a timer or an alarm
 
 private:
-    enum Kind : uint8_t { FINGER, HAND, SHAKEN, DARK, NEWS };
+    enum Kind : uint8_t { FINGER, HAND, SHAKEN, DARK, HEARS, NEWS };
     struct Note { Kind kind; bool on = false; int16_t x = 0, y = 0; cJSON* m = nullptr; };
     struct Sound { int64_t at; float loud; };
     static constexpr size_t ROOM = 96, HANDS = 32;          // so many notes have room, and that many places are kept for hands
@@ -76,6 +80,7 @@ private:
     int64_t room_at_ = 0;
     Pace pace_;
     int64_t busy_ = 0, answers_ = 0, spent_[3] = {};        // the last one: how long it was in which mode
+    TaskHandle_t beside_[BESIDE] = {};
     Tune tune_;
     bool down_ = false;
     int x_ = 0, y_ = 0;

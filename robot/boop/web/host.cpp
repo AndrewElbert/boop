@@ -30,7 +30,7 @@ struct Browser : Host {
 
 Boop* app;
 uint8_t glass[WIDE_PX * HIGH_PX * 4];                                           // what the page shows
-uint16_t strip[WIDE_PX * 10];                                                   // LVGL draws into 10 rows at a time, as on the robot
+uint16_t strip[WIDE_PX * 20];                                                   // LVGL draws into 20 rows at a time, as on the robot
 double now_ms;
 int sent;                                                                       // pixels that went to the glass in this picture
 int strips;                                                                     // and in how many pieces, since somebody asked
@@ -39,7 +39,8 @@ void flush(lv_display_t* d, const lv_area_t* a, uint8_t* px)
 {
     const uint16_t* from = reinterpret_cast<const uint16_t*>(px);
     for (int y = a->y1; y <= a->y2; y++) for (int x = a->x1; x <= a->x2; x++) {
-        const uint16_t v = *from++;
+        const uint16_t v = uint16_t(*from << 8 | *from >> 8);
+        from++;
         uint8_t* to = glass + (y * WIDE_PX + x) * 4;
         to[0] = uint8_t((v >> 11) * 255 / 31), to[1] = uint8_t((v >> 5 & 63) * 255 / 63), to[2] = uint8_t((v & 31) * 255 / 31), to[3] = 255;
     }
@@ -59,7 +60,7 @@ OUT(start) void start(int seed)
     lv_init();
     lv_tick_set_cb([] { return uint32_t(now_ms); });
     lv_display_t* d = lv_display_create(WIDE_PX, HIGH_PX);
-    lv_display_set_color_format(d, LV_COLOR_FORMAT_RGB565);
+    lv_display_set_color_format(d, LV_COLOR_FORMAT_RGB565_SWAPPED);             // the display on the robot wants the upper half of a color first
     lv_display_set_buffers(d, strip, nullptr, sizeof strip, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(d, flush);
     app = new Boop;
@@ -81,6 +82,8 @@ OUT(frame) int frame(double ms, double epoch)                                   
 }
 
 OUT(pixels) uint8_t* pixels() { return glass; }
+OUT(again) void again() { lv_obj_invalidate(lv_screen_active()), lv_refr_now(nullptr); }       // for the tests: paints all of the glass once more
+OUT(patience) void patience(int on) { Sketch::most = on ? WIDE_PX * HIGH_PX / 4 : 1 << 30; }      // for the tests: 0: nothing waits, whatever moved is painted at once
 OUT(room) char* room(int size) { return static_cast<char*>(malloc(size_t(size) + 1)); }        // where the page writes a text
 OUT(message) int message(char* text, int size)
 {
@@ -94,6 +97,8 @@ OUT(pet) void pet(int on) { app->pet(on != 0); }
 OUT(shake) void shake() { app->shake(); }
 OUT(lift) void lift() { app->lift(); }
 OUT(dark) void dark(int on) { app->dark(on != 0); }
+OUT(hears) void hears() { app->life.hears(); }                                  // a sound in the room
+OUT(naps) int naps() { return app->life.naps(); }
 OUT(dream) void dream(int n) { app->dark(true), app->life.dream(n); }
 OUT(sunrise) int sunrise() { app->dark(false), app->go(FACE), app->again = true, app->go(WORDS_PAGE); return app->know.words.on; }              // as often as somebody likes; the real one comes once a day
 OUT(loud) void loud(float v) { app->loud(v); }

@@ -3,7 +3,7 @@
   h = Health(folder)               the notebook data/health.db. Only numbers and names of parts, never a word that somebody said
   h.pulse(p)                       a report of Boop's own program, once a minute
   h.note(kind, name, value, good)  something happened: a tool was used, a line dropped, a crash
-  measure(pulses, events)          {name of a number: (value, how many minutes, taps or calls stand behind it)}
+  measure(pulses, events)          {name of a number: (value, how many minutes, taps, calls or seconds of speech stand behind it)}
   judge(values)                    the areas (alive, memory, pictures, touch, line, brain): good, watch, bad or unknown
   compare(before, after)           which numbers got better and which got worse, more than they wobble by themselves
   alike(pulses, pulses)            the numbers that depend on what he does, compared only where he did the same, and which of the differences may be luck
@@ -68,13 +68,16 @@ NUMBERS = {
     "saves": Number("memory", "room for settings", "entries", True, 60, 30, 10, 10, "who writes settings too often: Settings in boop/firmware/robot"),
     "asleep": Number("pictures", "work for a picture, asleep", "ms", False, 40, 90, 5, 10, "docs/tried.md: on the real chip the strips count. Then boop/src/face.cpp, life.cpp"),
     "awake": Number("pictures", "work for a picture, awake", "ms", False, 25, 60, 3, 10, "boop/src/face.cpp, scene.cpp"),
-    "worst": Number("pictures", "the slow pictures", "ms", False, 100, 300, 25, 10, "the page in the pulse: robot pulse, column on"),
+    "worst": Number("pictures", "the slow pictures", "ms", False, 100, 300, 25, 10, "robot pulse: on which page, how much of it was his own work, and who had the chip meanwhile"),
     "touch": Number("touch", "a finger's answer", "ms", False, 100, 250, 15, 10, "Device::round in components/boop/device.cpp"),
     "slowest": Number("touch", "the slow answers", "ms", False, 200, 500, 50, 10, "the page it happened on: robot pulse"),
     "lost": Number("touch", "messages lost inside", "an hour", False, 1, 20, 2, 30, "the queue in components/boop/device.cpp"),
     "wifi": Number("line", "Wi-Fi", "dBm", True, -67, -82, 4, 10, "where Boop stands. A program can't help"),
     "drops": Number("line", "drops of Boop's line", "a day", False, 6, 40, 5, 60, "components/boop/line.cpp, remote.py"),
     "cloud": Number("line", "drops of the cloud", "a day", False, 12, 80, 8, 60, "link.py, robot log. Often it is the cloud itself"),
+    "holes": Number("line", "holes in his voice", "a minute", False, .5, 5, .5, 60, "robot pulse: which way do his words come, and how late? Then boop/firmware/robot/voice.h"),
+    "reply": Number("line", "until he answers", "s", False, 2.5, 6, .4, 5, "robot pulse: is it the line, the cloud or a tool? docs/tried.md"),
+    "call": Number("line", "until his line to the cloud is open", "s", False, 1.5, 4, .3, 3, "OpenLine in M5Stack's application.cc, boop/firmware/robot/quick_line.cc"),
     "faults": Number("brain", "tools that failed", "%", False, 3, 20, 3, 10, "robot log: which tool, and why"),
     "slow": Number("brain", "the slow tools", "s", False, 5, 12, 1, 10, "robot log, web.py: how long it waits for others"),
     "errors": Number("brain", "errors in the log", "a day", False, 2, 20, 4, 60, "robot log"),
@@ -116,6 +119,18 @@ def slope(points):
 
 
 CALM = 100                                                  # seconds: the first minute after a start is always slow
+TALK = ("answers", "spoke", "holes", "silent", "longest",                          # what his program tells about his voice, in this order: how many answers, and how long he spoke (ms). Holes: how many, all together, the longest (ms)
+        "waited", "pieces", "missing", "hidden", "stretched", "late", "held",       # between sentences the cloud left him waiting (ms). Pieces of sound: came, never came. Holes that he bridged, pauses made longer. The latest piece came so late, the first one waited so long (ms)
+        "thought", "felt", "slowest",                                               # until his first sound: since the cloud knew the words, and since somebody fell silent, on average and the longest (ms, -1: not known)
+        "opened", "opening", "closed",                                              # his line to the cloud: so often it opened, in so many ms, and so often it closed. boop/firmware/robot/voice.h counts most of it
+        "paused")                                                                   # so often somebody went on although he believed already that they had finished: "patience" in trials.py
+
+
+def talked(p, key):
+    """One of these numbers, or 0 when there was nothing to measure."""
+    return max(0, p.get("talk", {}).get(key, 0))
+
+
 MIDDLE, TENTH = (lambda some: statistics.median(v for v, _ in some)), (lambda some: top([v for v, _ in some]))
 MEAN = lambda some: sum(v * n for v, n in some) / sum(n for _, n in some)
 ALIKE = {                                                   # the numbers that depend on what he does: what one minute says about them (a value, and how often it was measured), and how the minutes are put together
@@ -124,6 +139,9 @@ ALIKE = {                                                   # the numbers that d
     "worst": (lambda p: (p["worst"] / 1000, 1) if p.get("worst") and p.get("up", 0) > CALM else None, TENTH),
     "touch": (lambda p: (p["answer"] / 1000, p["touches"]) if p.get("touches") else None, MEAN),
     "slowest": (lambda p: (p["slowest"] / 1000, p["touches"]) if p.get("touches") else None, TENTH),
+    "holes": (lambda p: (talked(p, "holes") * 60000 / talked(p, "spoke"), talked(p, "spoke") // 1000) if talked(p, "spoke") >= 1000 else None, MEAN),          # a second of speech counts as one measurement
+    "reply": (lambda p: (talked(p, "felt") / 1000, talked(p, "answers")) if talked(p, "felt") and talked(p, "answers") else None, MEAN),
+    "call": (lambda p: (talked(p, "opening") / 1000, talked(p, "opened")) if talked(p, "opening") and talked(p, "opened") else None, MEAN),
 }
 LUCK, DEALS = .01, 200                                      # a difference counts only when chance alone makes one that big in fewer than 1 of 100 cases
 
@@ -161,7 +179,7 @@ class Health:
         for sql in ("pragma journal_mode=wal", "pragma synchronous=normal",
                     "create table if not exists pulse(at real primary key, build text, mode text, data text) without rowid",
                     "create table if not exists event(at real, kind text, name text, value real, good integer)",
-                    "create index if not exists event_at on event(at)",
+                    "create index if not exists event_at on event(at)", "create index if not exists event_kind on event(kind, at)",
                     "create table if not exists day(day text, key text, value real, behind integer, primary key(day, key)) without rowid",
                     "create table if not exists stopped(id integer primary key check(id = 1), at real, why text)"):
             self.db.execute(sql)
@@ -211,8 +229,8 @@ class Health:
             return [self.known[k] for k in keys]
 
     def events(self, begin, end=None, kind=None):
-        rows = self.ask("select at, kind, name, value, good from event where at >= ? and at < ? order by at, rowid", begin, end or self.now() + 1)
-        return [dict(zip(("at", "kind", "name", "value", "good"), r)) for r in rows if kind is None or r[1] == kind]
+        rows = self.ask("select at, kind, name, value, good from event where at >= ? and at < ?%s order by at, rowid" % ("" if kind is None else " and kind = ?"), begin, end or self.now() + 1, *([] if kind is None else [kind]))
+        return [dict(zip(("at", "kind", "name", "value", "good"), r)) for r in rows]
 
     def last(self):
         rows = self.ask("select at from pulse order by at desc limit 1")

@@ -1,3 +1,14 @@
+--- a/components/smooth_ui_toolkit/src/tools/random/random.hpp
++++ b/components/smooth_ui_toolkit/src/tools/random/random.hpp
+@@ -25,7 +25,7 @@
+ public:
+     static Random& getInstance()
+     {
+-        static Random instance;
++        static Random& instance = *new Random;  // 2.5 kB: too much for the small memory inside the chip
+         return instance;
+     }
+ 
 --- a/main/CMakeLists.txt
 +++ b/main/CMakeLists.txt
 @@ -332,6 +332,9 @@
@@ -134,6 +145,16 @@
      }
  
      void InitializeCamera()
+@@ -734,6 +746,9 @@
+     {
+         if (level != PowerSaveLevel::LOW_POWER) {
+             power_save_timer_->WakeUp();
++        } else {
++            static const PowerSaveLevel LEVELS[] = {PowerSaveLevel::PERFORMANCE, PowerSaveLevel::BALANCED, PowerSaveLevel::LOW_POWER};
++            level = LEVELS[boop_robot::radio()];
+         }
+         WifiBoard::SetPowerSaveLevel(level);
+     }
 --- a/main/hal/board/stackchan_display.cc
 +++ b/main/hal/board/stackchan_display.cc
 @@ -85,8 +85,8 @@
@@ -163,11 +184,27 @@
          .control_handle = nullptr,
 -        .buffer_size    = static_cast<uint32_t>(width_ * 20),
 -        .double_buffer  = false,
-+        .buffer_size    = static_cast<uint32_t>(width_ * 10),      // two strips of 10 rows instead of one of 20:
++        .buffer_size    = static_cast<uint32_t>(width_ * 20),      // two strips of 20 rows instead of one:
 +        .double_buffer  = true,                                    // the next one is painted while the last one is on its way to the display
          .trans_size     = 0,
          .hres           = static_cast<uint32_t>(width_),
          .vres           = static_cast<uint32_t>(height_),
+@@ -143,13 +144,13 @@
+                 .mirror_x = mirror_x,
+                 .mirror_y = mirror_y,
+             },
+-        .color_format = LV_COLOR_FORMAT_RGB565,
++        .color_format = LV_COLOR_FORMAT_RGB565_SWAPPED,            // LVGL paints with the bytes in the order that the display wants. Turning them round afterwards
+         .flags =
+             {
+                 .buff_dma     = 1,
+                 .buff_spiram  = 0,
+                 .sw_rotate    = 0,
+-                .swap_bytes   = 1,
++                .swap_bytes   = 0,                                 // took a tenth of the time. These two lines only work together
+                 .full_refresh = 0,
+                 .direct_mode  = 0,
+             },
 @@ -476,6 +477,11 @@
  {
      return _is_xiaozhi_idle;
@@ -191,6 +228,95 @@
      esp_lcd_panel_io_handle_t panel_io_ = nullptr;
      esp_lcd_panel_handle_t panel_       = nullptr;
      int speaking_modifier_id_           = -1;
+--- a/main/hal/drivers/FTServo_Arduino/src/SCSerial.cpp
++++ b/main/hal/drivers/FTServo_Arduino/src/SCSerial.cpp
+@@ -77,81 +77,21 @@
+ 	}
+ }
+ 
++// Boop: whoever waits for a motor sleeps until it has answered. The loop that was here paused for "1 ms", and with 100 ticks a second that is no pause
++// at all: it kept one half of the chip busy, and the screen waited
+ int SCSerial::readSCS(unsigned char *nDat, int nLen, unsigned long TimeOut)
+ {
+ 	if (uart_num >= UART_NUM_MAX) {
+ 		return 0;
+ 	}
+ 
+-	int size = 0;
+-	int64_t t_begin = esp_timer_get_time() / 1000;
+-
+-	while (1) {
+-		size_t available = 0;
+-		uart_get_buffered_data_len(uart_num, &available);
+-
+-		if (available > 0) {
+-			unsigned char byte;
+-			int len = uart_read_bytes(uart_num, &byte, 1, 0);
+-			if (len > 0) {
+-				if (nDat) {
+-					nDat[size] = byte;
+-				}
+-				size++;
+-			}
+-		}
+-
+-		if (size >= nLen) {
+-			break;
+-		}
+-
+-		if ((esp_timer_get_time() / 1000) - t_begin > static_cast<int64_t>(TimeOut)) {
+-			break;
+-		}
+-
+-		vTaskDelay(pdMS_TO_TICKS(1));
+-	}
+-
+-	return size;
++	const int len = uart_read_bytes(uart_num, nDat, nLen, pdMS_TO_TICKS(TimeOut) + 1);
++	return len > 0 ? len : 0;
+ }
+ 
+ int SCSerial::readSCS(unsigned char *nDat, int nLen)
+ {
+-	if (uart_num >= UART_NUM_MAX) {
+-		return 0;
+-	}
+-
+-	int size = 0;
+-	int64_t t_begin = esp_timer_get_time() / 1000;
+-
+-	while (1) {
+-		size_t available = 0;
+-		uart_get_buffered_data_len(uart_num, &available);
+-
+-		if (available > 0) {
+-			unsigned char byte;
+-			int len = uart_read_bytes(uart_num, &byte, 1, 0);
+-			if (len > 0) {
+-				if (nDat) {
+-					nDat[size] = byte;
+-				}
+-				size++;
+-				t_begin = esp_timer_get_time() / 1000;
+-			}
+-		}
+-
+-		if (size >= nLen) {
+-			break;
+-		}
+-
+-		if ((esp_timer_get_time() / 1000) - t_begin > static_cast<int64_t>(IOTimeOut)) {
+-			break;
+-		}
+-
+-		vTaskDelay(pdMS_TO_TICKS(1));
+-	}
+-
+-	return size;
++	return readSCS(nDat, nLen, IOTimeOut);
+ }
+ 
+ int SCSerial::writeSCS(unsigned char *nDat, int nLen)
 --- a/main/hal/hal.cpp
 +++ b/main/hal/hal.cpp
 @@ -4,6 +4,7 @@
@@ -493,20 +619,29 @@
  
      if (!skip_mooncake) {
          // Install apps
+--- a/main/stackchan/motion/servo.cpp
++++ b/main/stackchan/motion/servo.cpp
+@@ -56,12 +56,11 @@
+     }
+ 
+     // Auto release torque on rest
+-    else if (_auto_torque_release_enabled && !isMoving()) {
+-        if (GetHAL().millis() - _last_torque_check_tick > 200) {
+-            if (getTorqueEnabled()) {
+-                setTorqueEnabled(false);
+-            }
+-            _last_torque_check_tick = GetHAL().millis();
++    // Boop: he asks a resting motor five times a second whether it moves, not fifty times
++    else if (_auto_torque_release_enabled && GetHAL().millis() - _last_torque_check_tick > 200) {
++        _last_torque_check_tick = GetHAL().millis();
++        if (!isMoving() && getTorqueEnabled()) {
++            setTorqueEnabled(false);
+         }
+     }
+ }
 --- a/main/stackchan/utils/random.h
 +++ b/main/stackchan/utils/random.h
 @@ -19,7 +19,7 @@
- public:
-     static Random& getInstance()
-     {
--        static Random instance;
-+        static Random& instance = *new Random;  // 2.5 kB: too much for the small memory inside the chip
-         return instance;
-     }
- 
---- a/components/smooth_ui_toolkit/src/tools/random/random.hpp
-+++ b/components/smooth_ui_toolkit/src/tools/random/random.hpp
-@@ -25,7 +25,7 @@
  public:
      static Random& getInstance()
      {
@@ -524,7 +659,57 @@
  #include "assets.h"
  #include "assets/lang_config.h"
  #include "audio_codec.h"
-@@ -274,6 +275,12 @@
+@@ -192,9 +193,17 @@
+             if (GetDeviceState() == kDeviceStateNotifying) {
+                 StopNotification();
+             }
+-            SetDeviceState(kDeviceStateIdle);
+-            Alert(Lang::Strings::ERROR, last_error_message_.c_str(), "cancel",
+-                  Lang::Sounds::OGG_EXCLAMATION);
++            if (protocol_) {  // Boop: the line may still be there, and as long as it is, the radio never rests
++                protocol_->CloseAudioChannel(false);
++                ++talk_;  // its end must not wipe away what went wrong
++            }
++            // Boop: first he says what is here already, as when a line breaks. The sound below would wait for that, and this task with it: for seconds nobody could call him
++            audio_service_.EndAnswer();
++            AfterWords([this]() {
++                SetDeviceState(kDeviceStateIdle);
++                Alert(Lang::Strings::ERROR, last_error_message_.c_str(), "cancel",
++                      Lang::Sounds::OGG_EXCLAMATION);
++            });
+         }
+ 
+         if (bits & MAIN_EVENT_NETWORK_CONNECTED) {
+@@ -238,8 +247,12 @@
+             HandleStopListeningEvent();
+         }
+ 
+-        if (bits & MAIN_EVENT_SEND_AUDIO) {
++        if ((bits & MAIN_EVENT_SEND_AUDIO) && GetDeviceState() != kDeviceStateConnecting) {  // Boop: while the line opens, it waits
++            int sent = 0;
+             while (auto packet = audio_service_.PopPacketFromSendQueue()) {
++                if (!uses_websocket_ && ++sent % 8 == 0) {
++                    vTaskDelay(1);  // Boop: UDP waits for nobody, and the Wi-Fi has no room for all that he heard while the line opened
++                }
+                 if (protocol_ && !protocol_->SendAudio(std::move(packet))) {
+                     // Drop the remaining packets. Leaving them in the queue would
+                     // stall the Opus codec task (it waits for queue space), which in
+@@ -250,6 +263,14 @@
+                     break;
+                 }
+             }
++            if (protocol_ && GetDeviceState() == kDeviceStateListening && !listens_early_) {
++                const auto words = audio_service_.WhatToTell();  // Boop: only when the Mac wants it, see Tune in tune.h
++                if (words == boop_robot::Voice::THAT_WAS_ALL) {
++                    protocol_->SendStopListening();
++                } else if (words == boop_robot::Voice::I_LISTEN) {
++                    protocol_->SendStartListening(listening_mode_);
++                }
++            }
+         }
+ 
+         if (bits & MAIN_EVENT_WAKE_WORD_DETECTED) {
+@@ -274,6 +295,12 @@
  
          if (bits & MAIN_EVENT_CLOCK_TICK) {
              clock_ticks_++;
@@ -537,7 +722,7 @@
              auto display = Board::GetInstance().GetDisplay();
              display->UpdateStatusBar();
  
-@@ -476,7 +483,8 @@
+@@ -476,7 +503,8 @@
                  alert_message_length >= static_cast<int>(sizeof(buffer))) {
                  snprintf(buffer, sizeof(buffer), "%s", err.Message());
              }
@@ -547,7 +732,7 @@
  
              ESP_LOGW(TAG, "Check new version failed, retry in %d seconds (%d/%d)", retry_delay,
                       retry_count, MAX_RETRY);
-@@ -486,7 +494,7 @@
+@@ -486,7 +514,7 @@
                      break;
                  }
              }
@@ -556,7 +741,7 @@
              continue;
          }
          retry_count = 0;
-@@ -499,9 +507,12 @@
+@@ -499,9 +527,12 @@
              // If upgrade failed, continue to normal operation
          }
  
@@ -571,7 +756,7 @@
              GetHAL().requestAppSetup();
          }
          if (!ota_->HasActivationChallenge()) {
-@@ -512,6 +523,9 @@
+@@ -512,6 +543,9 @@
          display->SetStatus(Lang::Strings::ACTIVATION);
          // Keep automatic device authentication bounded; manual binding uses the App.
          if (++challenge_rounds > 3) {
@@ -581,7 +766,54 @@
              GetHAL().requestAppSetup();
          }
  
-@@ -575,6 +589,7 @@
+@@ -533,21 +567,25 @@
+     }
+ }
+ 
+-void Application::InitializeProtocol() {
++void Application::InitializeProtocol(bool start) {
+     auto& board = Board::GetInstance();
+     auto display = board.GetDisplay();
+     auto codec = board.GetAudioCodec();
+ 
+-    display->SetStatus(Lang::Strings::LOADING_PROTOCOL);
++    if (ota_) {
++        display->SetStatus(Lang::Strings::LOADING_PROTOCOL);
++        has_mqtt_ = ota_->HasMqttConfig(), has_websocket_ = ota_->HasWebsocketConfig();
++    }
+ 
+ #ifdef CONFIG_STACKCHAN_AI_AUDIO_TRIAL
+-    const bool prefer_websocket = ota_->HasWebsocketConfig();
++    const bool prefer_websocket = has_websocket_ && esp_timer_get_time() >= websocket_rests_;
+ #else
+     constexpr bool prefer_websocket = false;
+ #endif
+-    if (ota_->HasMqttConfig() && !prefer_websocket) {
++    uses_websocket_ = has_websocket_ && (prefer_websocket || !has_mqtt_);
++    if (has_mqtt_ && !prefer_websocket) {
+         protocol_ = std::make_unique<MqttProtocol>();
+-    } else if (ota_->HasWebsocketConfig()) {
++    } else if (has_websocket_) {
+         protocol_ = std::make_unique<WebsocketProtocol>();
+     } else {
+         ESP_LOGW(TAG, "No protocol specified in the OTA config, using MQTT");
+@@ -564,17 +602,17 @@
+         xEventGroupSetBits(event_group_, MAIN_EVENT_ERROR);
+     });
+ 
+-    protocol_->OnIncomingAudio([this, prefer_websocket](std::unique_ptr<AudioStreamPacket> packet) {
+-        const bool speaking = GetDeviceState() == kDeviceStateSpeaking;
++    // Boop: the audio service knows since when he answers. The state of the device comes later, and then the first word would be gone
++    protocol_->OnIncomingAudio([this, wait = uses_websocket_](std::unique_ptr<AudioStreamPacket> packet) {
+ #ifdef CONFIG_STACKCHAN_AI_AUDIO_METRICS
+-        audio_service_.ObserveReplyPacket(*packet, speaking);
++        audio_service_.ObserveReplyPacket(*packet, true);
+ #endif
+-        if (speaking) {
+-            audio_service_.PushPacketToDecodeQueue(std::move(packet), prefer_websocket);
+-        }
++        packet->answer = true;
++        audio_service_.PushPacketToDecodeQueue(std::move(packet), wait);
      });
  
      protocol_->OnAudioChannelOpened([this, codec, &board]() {
@@ -589,20 +821,203 @@
          board.SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
          if (protocol_->server_sample_rate() != codec->output_sample_rate()) {
              ESP_LOGW(TAG,
-@@ -815,7 +830,11 @@
+@@ -589,9 +627,11 @@
+         audio_service_.EndReplyMetrics("close");
+ #endif
+         board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
+-        Schedule([this]() {
+-            auto display = Board::GetInstance().GetDisplay();
+-            display->SetChatMessage("system", "");
++        audio_service_.EndAnswer();
++        AfterWords([this]() {
++            if (last_error_message_.empty()) {  // or nobody could read what went wrong
++                Board::GetInstance().GetDisplay()->SetChatMessage("system", "");
++            }
+             SetDeviceState(kDeviceStateIdle);
+         });
+     });
+@@ -642,22 +682,36 @@
+                 return;
+             }
+             if (strcmp(state->valuestring, "start") == 0) {
++                if (!protocol_->IsAudioChannelOpened()) {
++                    return;  // Boop: somebody has hung up a moment ago, and there will be no sound
++                }
+ #ifdef CONFIG_STACKCHAN_AI_AUDIO_METRICS
+                 audio_service_.BeginReplyMetrics();
+ #endif
+-                Schedule([this]() {
++                if (!audio_service_.BeginAnswer()) {
++                    return;  // the cloud did not know yet that somebody has stopped him
++                }
++                AfterWords([this]() {
+                     aborted_ = false;
+                     SetDeviceState(kDeviceStateSpeaking);
+-                });
++                }, false);
+             } else if (strcmp(state->valuestring, "stop") == 0) {
+ #ifdef CONFIG_STACKCHAN_AI_AUDIO_METRICS
+                 audio_service_.EndReplyMetrics("stop");
+ #endif
+-                Schedule([this]() {
++                audio_service_.EndAnswer();
++                // Boop: he may still have a second or two to say. Until then he speaks, and he does not listen
++                AfterWords([this]() {
+                     if (GetDeviceState() == kDeviceStateSpeaking) {
+-                        if (listening_mode_ == kListeningModeManualStop) {
++                        if (listening_mode_ == kListeningModeManualStop || !protocol_ ||
++                            !protocol_->IsAudioChannelOpened()) {
+                             SetDeviceState(kDeviceStateIdle);
+                         } else {
++                            // An answer without a sound begins and ends in one moment. The microphone goes off all the same, or the cloud never
++                            // hears that he listens again, and he is deaf until somebody taps
++                            if (listening_mode_ != kListeningModeRealtime) {
++                                audio_service_.EnableVoiceProcessing(false);
++                            }
+                             SetDeviceState(kDeviceStateListening);
+                         }
+                     }
+@@ -671,11 +725,18 @@
+                         glyphs.clear();
+                     }
+                     ESP_LOGI(TAG, "<< %s", text->valuestring);
+-                    Schedule([display, message = std::string(text->valuestring),
+-                              glyphs = std::move(glyphs), bpp]() {
++                    auto show = [display, message = std::string(text->valuestring),
++                                 glyphs = std::move(glyphs), bpp]() {
+                         display->AddTextGlyphs(glyphs, bpp);
+                         display->SetChatMessage("assistant", message.c_str());
+-                    });
++                    };
++                    // Boop: the words come together with their sound, not seconds before.
++                    // "% something" is the name of a tool, and he has nothing to say then
++                    if (text->valuestring[0] == '%') {
++                        Schedule(std::move(show));
++                    } else if (audio_service_.BeginSentence(text->valuestring)) {
++                        AfterWords(std::move(show), false);
++                    }
+                 }
+             }
+         } else if (strcmp(type->valuestring, "stt") == 0) {
+@@ -687,6 +748,7 @@
+                     glyphs.clear();
+                 }
+                 ESP_LOGI(TAG, ">> %s", text->valuestring);
++                audio_service_.Understood();
+                 Schedule([display, message = std::string(text->valuestring),
+                           glyphs = std::move(glyphs), bpp]() {
+                     display->AddTextGlyphs(glyphs, bpp);
+@@ -748,7 +810,9 @@
+         }
+     });
+ 
+-    protocol_->Start();
++    if (start) {
++        protocol_->Start();
++    }
+ }
+ 
+ void Application::Alert(const char* status, const char* message, const char* emotion,
+@@ -808,6 +872,7 @@
+     if (state == kDeviceStateIdle) {
+         ListeningMode mode = GetDefaultListeningMode();
+         if (!protocol_->IsAudioChannelOpened()) {
++            ListenAtOnce(false);
+             SetDeviceState(kDeviceStateConnecting);
+             // Schedule to let the state change be processed first (UI update)
+             Schedule([this, mode]() { ContinueOpenAudioChannel(mode); });
+@@ -815,10 +880,78 @@
          }
          SetListeningMode(mode);
      } else if (state == kDeviceStateSpeaking) {
 -        AbortSpeaking(kAbortReasonNone);
+-    } else if (state == kDeviceStateListening) {
+-        protocol_->CloseAudioChannel();
 +        if (aborted_) {
-+            protocol_->CloseAudioChannel();  // the cloud was asked before, and it talks on or has forgotten us
++            HangUp();  // the cloud was asked before, and it talks on or has forgotten us
 +        } else {
 +            AbortSpeaking(kAbortReasonNone);
 +        }
-     } else if (state == kDeviceStateListening) {
-         protocol_->CloseAudioChannel();
++    } else if (state == kDeviceStateListening) {
++        HangUp();
++    }
++}
++
++// Boop: somebody hangs up with a finger
++void Application::HangUp() {
++    audio_service_.CutAnswer();  // an answer may have come in the same moment, and nobody wants to hear it any more
++    protocol_->CloseAudioChannel();
++}
++
++// Boop: does this when he has said everything that the cloud has sent so far. When somebody cuts him short, it is done at once, or not at all. And not
++// when a new talk has begun in between: what the old one still wanted would only disturb it
++void Application::AfterWords(std::function<void()>&& what, bool even_if_cut) {
++    audio_service_.WhenHeard([this, talk = talk_.load(), what = std::move(what)]() {
++        Schedule([this, talk, what]() {
++            if (talk == talk_) {
++                what();
++            }
++        });
++    }, even_if_cut);
++}
++
++// Boop: whoever calls him may speak at once. The line to the cloud needs up to one and a half seconds, and until then the sound waits in the queue
++void Application::ListenAtOnce(bool sound) {
++    ++talk_;
++    while (audio_service_.PopPacketFromSendQueue())
++        ;
++    HearAtOnce(sound);
++}
++
++void Application::HearAtOnce(bool sound) {
++    audio_service_.EnableWakeWordDetection(false);
++    audio_service_.EnableVoiceProcessing(true, true);
++    listens_early_ = audio_service_.IsAudioProcessorRunning();
++    if (sound) {
++        audio_service_.DingWhenQuiet();
++    }
++}
++
++// Boop: opens the line for a talk. The WebSocket brings every piece of sound, however late. When it does not work, he takes the old way for ten
++// minutes: a voice with holes is better than none
++bool Application::OpenLine() {
++    const int64_t begin = esp_timer_get_time();
++    TaskPriorityReset below_the_microphone(3);  // the keys for the line are a lot of work, and nothing of what he hears may get lost meanwhile
++    const auto hang_up = [this](bool change) {
++        protocol_->CloseAudioChannel(false);  // a line that went wrong may still be there, and it would end this talk when it goes
++        ++talk_;                              // what it still wanted to say does not matter any more
++        if (change) {
++            InitializeProtocol(false);
++        }
++        Board::GetInstance().SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);  // the end of a line sends the radio to sleep
++    };
++    hang_up(has_websocket_ && has_mqtt_ && !uses_websocket_ && begin >= websocket_rests_);
++    bool open = protocol_->OpenAudioChannel();
++    if (!open && uses_websocket_ && has_mqtt_) {
++        ESP_LOGW(TAG, "The WebSocket does not open, so the old way has to do");
++        websocket_rests_ = esp_timer_get_time() + 10 * 60 * 1000000LL;
++        hang_up(true);
++        open = protocol_->OpenAudioChannel();
++    }
++    if (open) {  // whatever went wrong before is over, or this line would not be open. It must not end the new talk
++        last_error_message_.clear();
++        xEventGroupClearBits(event_group_, MAIN_EVENT_ERROR | MAIN_EVENT_NETWORK_DISCONNECTED);
      }
-@@ -899,6 +918,7 @@
++    boop_robot::line_open(open ? static_cast<int>((esp_timer_get_time() - begin) / 1000) : -1, uses_websocket_);
++    return open;
+ }
+ 
+ void Application::ContinueOpenAudioChannel(ListeningMode mode) {
+@@ -832,7 +965,7 @@
+     board.SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
+ 
+     if (!protocol_->IsAudioChannelOpened()) {
+-        if (!protocol_->OpenAudioChannel()) {
++        if (!OpenLine()) {
+             // Return to idle so the device is not stuck in the connecting
+             // state (not every failure path reports a network error)
+             board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
+@@ -899,6 +1032,7 @@
  
  void Application::HandleWakeWordDetectedEvent() {
      if (!protocol_) {
@@ -610,7 +1025,136 @@
          return;
      }
  
-@@ -1213,6 +1233,8 @@
+@@ -917,16 +1051,19 @@
+         while (audio_service_.PopPacketFromSendQueue())
+             ;
+ 
+-        if (state == kDeviceStateListening) {
+-            protocol_->SendStartListening(GetDefaultListeningMode());
+-            audio_service_.ResetDecoder();
+-            audio_service_.PlaySound(Lang::Sounds::OGG_POPUP);
+-            // Re-enable wake word detection as it was stopped by the detection itself
+-            audio_service_.EnableWakeWordDetection(true);
++        if (!protocol_->IsAudioChannelOpened()) {  // Boop: the cloud has hung up while he said goodbye, so this is a new talk
++            SetDeviceState(kDeviceStateIdle);
++            BeginWakeWordInvoke(wake_word);
+         } else {
+-            // Play popup sound and start listening again
+-            play_popup_on_listening_ = true;
+-            SetListeningMode(GetDefaultListeningMode());
++            // Boop: he is silent now. What they say in the same breath with his name counts here, too, and the sound must not drown it
++            HearAtOnce(true);
++            if (state == kDeviceStateSpeaking) {
++                SetListeningMode(GetDefaultListeningMode());
++            } else {  // he had just finished, and the microphone was not on yet
++                pending_listening_start_ = listens_early_ = false;
++                protocol_->SendStartListening(listening_mode_);
++                ConfigureWakeWordForListening();
++            }
+         }
+     } else if (state == kDeviceStateActivating) {
+         // Restart the activation check if the wake word is detected during activation
+@@ -936,7 +1073,7 @@
+ 
+ void Application::BeginWakeWordInvoke(const std::string& wake_word) {
+     // Must run in the main task with the device in idle state
+-    audio_service_.EncodeWakeWord();
++    ListenAtOnce(true);
+ 
+     // Always pass through the connecting state, even if the audio channel is
+     // already opened. ContinueWakeWordInvoke() rejects any other state, so
+@@ -944,6 +1081,8 @@
+     if (!SetDeviceState(kDeviceStateConnecting)) {
+         // Wake word detection was stopped by the detection itself; restore it
+         // so the device does not become unresponsive to wake words.
++        listens_early_ = false;
++        audio_service_.EnableVoiceProcessing(false);
+         audio_service_.EnableWakeWordDetection(true);
+         return;
+     }
+@@ -969,7 +1108,7 @@
+     board.SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
+ 
+     if (!protocol_->IsAudioChannelOpened()) {
+-        if (!protocol_->OpenAudioChannel()) {
++        if (!OpenLine()) {
+             // Return to idle so the device is not stuck in the connecting
+             // state (not every failure path reports a network error), and
+             // wake word detection is re-enabled by the idle state handler.
+@@ -989,9 +1128,7 @@
+     protocol_->SendWakeWordDetected(wake_word);
+     SetListeningMode(GetDefaultListeningMode());
+ #else
+-    // Set flag to play popup sound after state changes to listening
+-    // (PlaySound here would be cleared by ResetDecoder in EnableVoiceProcessing)
+-    play_popup_on_listening_ = true;
++    // Boop: the sound has come at the wake word already, see ListenAtOnce()
+     SetListeningMode(GetDefaultListeningMode());
+ #endif
+ }
+@@ -1020,11 +1157,16 @@
+                 display->SetEmotion(
+                     "neutral");  // Then set emotion (wechat mode checks child count)
+             }
++            if (listens_early_) {  // Boop: the line did not open, so nobody will hear it
++                listens_early_ = false;
++                while (audio_service_.PopPacketFromSendQueue())
++                    ;
++            }
+             audio_service_.EnableVoiceProcessing(false);
+             audio_service_.EnableWakeWordDetection(true);
+             break;
+         case kDeviceStateConnecting:
+-            display->SetStatus(Lang::Strings::CONNECTING);
++            display->SetStatus(listens_early_ ? Lang::Strings::LISTENING : Lang::Strings::CONNECTING);
+             display->SetEmotion("neutral");
+             display->SetChatMessage("system", "");
+             break;
+@@ -1032,6 +1174,13 @@
+             display->SetStatus(Lang::Strings::LISTENING);
+             display->SetEmotion("neutral");
+ 
++            if (listens_early_) {  // Boop: now the cloud gets everything that he has heard since the wake word
++                listens_early_ = false;
++                protocol_->SendStartListening(listening_mode_);
++                ConfigureWakeWordForListening();
++                xEventGroupSetBits(event_group_, MAIN_EVENT_SEND_AUDIO);
++                break;
++            }
+             // Make sure the audio processor is running
+             if (play_popup_on_listening_ || !audio_service_.IsAudioProcessorRunning()) {
+                 // For auto mode, wait for the playback queue to drain before enabling
+@@ -1055,8 +1204,7 @@
+                 // Only AFE wake word can be detected in speaking mode
+                 audio_service_.EnableWakeWordDetection(audio_service_.IsAfeWakeWord());
+             }
+-            audio_service_.ResetDecoder();
+-            break;
++            break;  // Boop: his first word is in the queue already, so nobody clears it here. See BeginAnswer()
+         case kDeviceStateNotifying:
+             display->SetStatus(Lang::Strings::SPEAKING);
+             audio_service_.EnableVoiceProcessing(false);
+@@ -1079,9 +1227,10 @@
+         return;
+     }
+ 
++    // Boop: first the microphone. The message waits up to ten seconds when the Wi-Fi is away, and it still gets there before the first sound: both leave from here
++    audio_service_.EnableVoiceProcessing(true);
+     // Send the start listening command
+     protocol_->SendStartListening(listening_mode_);
+-    audio_service_.EnableVoiceProcessing(true);
+ 
+     ConfigureWakeWordForListening();
+ 
+@@ -1182,6 +1331,7 @@
+ #endif
+     ESP_LOGI(TAG, "Abort speaking");
+     aborted_ = true;
++    audio_service_.CutAnswer();  // Boop: silent now, and not when the cloud has heard of it
+     if (protocol_) {
+         protocol_->SendAbortSpeaking(reason);
+     }
+@@ -1213,6 +1363,8 @@
  }
  
  bool Application::UpgradeFirmware(const std::string& url, const std::string& version) {
@@ -619,6 +1163,48 @@
      auto& board = Board::GetInstance();
      auto display = board.GetDisplay();
  
+--- a/xiaozhi-esp32/main/application.h
++++ b/xiaozhi-esp32/main/application.h
+@@ -1,6 +1,7 @@
+ #ifndef _APPLICATION_H_
+ #define _APPLICATION_H_
+ 
++#include <atomic>
+ #include <freertos/FreeRTOS.h>
+ #include <freertos/event_groups.h>
+ #include <freertos/task.h>
+@@ -150,6 +151,10 @@
+     bool aborted_ = false;
+     bool assets_version_checked_ = false;
+     bool play_popup_on_listening_ = false;  // Flag to play popup sound after state changes to listening
++    bool listens_early_ = false;            // Boop: the microphone is on already, while the line to the cloud still opens
++    std::atomic<uint32_t> talk_{0};         // Boop: the number of this talk. What an earlier one still wanted to do is forgotten
++    bool has_mqtt_ = false, has_websocket_ = false, uses_websocket_ = false;  // Boop: what the cloud offers, and what he uses
++    int64_t websocket_rests_ = 0;           // Boop: until then he takes the old way, because this one did not work
+     bool pending_listening_start_ = false;  // Waiting for playback to drain before starting listening (auto mode)
+     int clock_ticks_ = 0;
+     TaskHandle_t activation_task_handle_ = nullptr;
+@@ -165,6 +170,11 @@
+     void HandleActivationDoneEvent();
+     void HandleWakeWordDetectedEvent();
+     void ContinueOpenAudioChannel(ListeningMode mode);
++    void ListenAtOnce(bool sound);
++    void HearAtOnce(bool sound);
++    void HangUp();
++    void AfterWords(std::function<void()>&& what, bool even_if_cut = true);
++    bool OpenLine();
+     void BeginWakeWordInvoke(const std::string& wake_word);
+     void ContinueWakeWordInvoke(const std::string& wake_word);
+     void StartListeningAudio();
+@@ -179,7 +189,7 @@
+     // Helper methods
+     void CheckAssetsVersion();
+     void CheckNewVersion();
+-    void InitializeProtocol();
++    void InitializeProtocol(bool start = true);
+     void SetListeningMode(ListeningMode mode);
+     ListeningMode GetDefaultListeningMode() const;
+     
 --- a/xiaozhi-esp32/main/assets.cc
 +++ b/xiaozhi-esp32/main/assets.cc
 @@ -488,7 +488,8 @@
@@ -646,29 +1232,1137 @@
      
      Settings settings("audio", true);
      settings.SetInt("output_volume", output_volume_);
+--- a/xiaozhi-esp32/main/audio/audio_engine.h
++++ b/xiaozhi-esp32/main/audio/audio_engine.h
+@@ -21,6 +21,11 @@
+     virtual void EnableWakeWordDetection(bool enable) = 0;
+     virtual void EnableVoiceProcessing(bool enable) = 0;
+     virtual void EnableDeviceAec(bool enable) = 0;
++    virtual void Loudspeaker(bool sounds) {}  // Boop: without a sound there is no echo to take away
++    virtual void SaysHisName(bool says) {}    // and when he says it himself, nobody has called him
++    // Boop: somebody has called him by his name. Do they go on speaking in the same breath, or do they wait for him? See called.h
++    virtual void OnCalled(std::function<void(bool they_go_on, int for_ms)> callback) {}
++    virtual void ForgetName() {}                               // the next words have nothing to do with it
+ 
+     virtual bool HasWakeWord() const = 0;
+     virtual bool IsWakeWordDetectionEnabled() const = 0;
 --- a/xiaozhi-esp32/main/audio/audio_service.cc
 +++ b/xiaozhi-esp32/main/audio/audio_service.cc
-@@ -1,3 +1,4 @@
+@@ -1,9 +1,12 @@
 +#include "hal/boop/boop_robot.h"
  #include "audio_service.h"
  #include <esp_log.h>
  #ifdef CONFIG_STACKCHAN_AI_AUDIO_METRICS
-@@ -328,6 +329,7 @@
+ #include <cinttypes>
+ #endif
++#include <algorithm>
+ #include <cstring>
++#include <utility>
+ 
+ #define RATE_CVT_CFG(_src_rate, _dest_rate, _channel)                                        \
+     (esp_ae_rate_cvt_cfg_t) {                                                                \
+@@ -27,6 +30,8 @@
+ #endif
+ 
+ #define TAG "AudioService"
++// Boop: so long after the last sound the echo canceller goes on. 80 ms are still on their way to the loudspeaker then, and the room rings
++static constexpr int64_t ECHO_US = 600000;
+ 
+ AudioService::AudioService() { event_group_ = xEventGroupCreate(); }
+ 
+@@ -92,16 +97,51 @@
+     });
+     audio_engine_->OnVadStateChange([this](bool speaking) {
+         voice_detected_ = speaking;
++        bool goes_on = false;  // Boop: from now on somebody waits for his answer. Or they only took a breath
++        {
++            std::lock_guard<std::mutex> lock(audio_queue_mutex_);
++            if (speaking) {
++                const int64_t since = std::exchange(asks_since_, 0);
++                goes_on = voice_.speaks(since ? since : esp_timer_get_time());
++            } else {
++                voice_.silence(esp_timer_get_time());
++            }
++        }
++        if (goes_on) {
++            boop_robot::finished(false);
++        }
+         if (callbacks_.on_vad_change) {
+             callbacks_.on_vad_change(speaking);
+         }
+     });
+     audio_engine_->OnWakeWordDetected([this](const std::string& wake_word) {
+-        xEventGroupClearBits(event_group_, AS_EVENT_WAKE_WORD_RUNNING);
++        {  // Boop: and the microphone's task reads on, or the word after his name is lost. The program ends that, when it has understood
++            std::lock_guard<std::mutex> lock(audio_queue_mutex_);
++            called_ = kCalled, called_at_ = esp_timer_get_time(), asks_since_ = 0, wants_ding_ = false;
++        }
+         if (callbacks_.on_wake_word_detected) {
+             callbacks_.on_wake_word_detected(wake_word);
+         }
+     });
++    audio_engine_->OnCalled([this](bool they_go_on, int for_ms) {  // Boop: see called.h. It may come twice: they go on, and then it was only a noise
++        bool ding = false;
++        int ms = 0;
++        {
++            std::lock_guard<std::mutex> lock(audio_queue_mutex_);
++            const int64_t now = esp_timer_get_time();
++            called_ = they_go_on ? kTheyGoOn : kTheyWait;
++            asks_since_ = they_go_on ? now - for_ms * 1000 : 0;
++            ding = !they_go_on && std::exchange(wants_ding_, false);
++            ms = static_cast<int>((now - called_at_) / 1000);
++            if (!they_go_on) {
++                voice_.listens();  // the end of his name was no question
++            }
++        }
++        boop_robot::called(they_go_on, ms);
++        if (ding) {
++            boop_robot::ding();
++        }
++    });
+ 
+     esp_timer_create_args_t audio_power_timer_args = {
+         .callback =
+@@ -136,13 +176,15 @@
+         "audio_input", 2048 * 3, this, 8, &audio_input_task_handle_, 0);
+ 
+     /* Start the audio output task */
+-    xTaskCreate(
++    // Boop: on the half of the codec, and for the same reason (see below): voice() calculates with fractions. So at every start it was pure chance
++    // whether his voice had to share a half with the echo canceller, which comes first and leaves it little
++    xTaskCreatePinnedToCore(
+         [](void* arg) {
+             AudioService* audio_service = (AudioService*)arg;
+             audio_service->AudioOutputTask();
+             vTaskDelete(NULL);
+         },
+-        "audio_output", 2048 * 2, this, 4, &audio_output_task_handle_);
++        "audio_output", 2048 * 2, this, 4, &audio_output_task_handle_, 1);
+ #else
+     /* Start the audio input task */
+     xTaskCreate(
+@@ -328,6 +370,9 @@
              int samples = 160;  // 10ms
              std::vector<int16_t> data;
              if (ReadAudioData(data, 16000, samples)) {
 +                boop_robot::room(data.data(), static_cast<int>(data.size()), codec_->input_channels());
++                // Boop: as long as this half has no moment left for anybody else, his own voice stays in what he hears
++                audio_engine_->Loudspeaker(!boop_robot::breathless() && esp_timer_get_time() < sounds_until_);
                  audio_engine_->Feed(std::move(data));
                  continue;
              }
-@@ -383,6 +385,7 @@
+@@ -351,14 +396,16 @@
+         const int64_t wait_start =
+             previous_reply && audio_playback_queue_.empty() ? esp_timer_get_time() : 0;
+ #endif
+-        audio_queue_cv_.wait(
+-            lock, [this]() { return !audio_playback_queue_.empty() || service_stopped_.load(); });
+-        if (service_stopped_.load()) {
++        AudioTask task;
++        if (!WaitForSound(lock, task)) {
+             break;
+         }
+ 
+-        auto task = std::move(audio_playback_queue_.front());
+-        audio_playback_queue_.pop_front();
++        output_in_flight_ = true;
++        if (task.number) {
++            heard_ = task.number - 1;
++        }
++        RunMarksLocked();
+ #ifdef CONFIG_STACKCHAN_AI_AUDIO_METRICS
+         if (task.reply_id && task.reply_id == reply_.id && previous_reply == task.reply_id &&
+             wait_start && previous_pcm_us > 0) {
+@@ -369,7 +416,6 @@
+                                                codec_->output_sample_rate()
+                                          : 0;
+ #endif
+-        output_in_flight_ = true;
+         audio_queue_cv_.notify_all();
+         lock.unlock();
+ 
+@@ -383,7 +429,13 @@
              callbacks_.on_playback_progress(task.playback_id, task.media_position_ms);
          }
  
 +        boop_robot::voice(task.pcm.data(), static_cast<int>(task.pcm.size()), codec_->output_sample_rate());
++        if (task.answer) {
++            boop_robot::gentle(task.pcm.data(), static_cast<int>(task.pcm.size()), codec_->output_volume());
++        }
++        sounds_until_ = esp_timer_get_time() + ECHO_US;
          codec_->OutputData(task.pcm);
++        sounds_until_ = esp_timer_get_time() + ECHO_US;
  
          /* Update the last output time */
+         last_output_time_ = std::chrono::steady_clock::now();
+@@ -416,9 +468,68 @@
+     }
+ 
+     ESP_LOGW(TAG, "Audio output task stopped");
++}
++
++// Boop: waits until there is something to play, and in a silence until enough of his voice is here. When the next piece is late, a bridge goes on in
++// time with the sound from before. false: the service stops
++bool AudioService::WaitForSound(std::unique_lock<std::mutex>& lock, AudioTask& task) {
++    while (!service_stopped_.load()) {
++        const int64_t now = esp_timer_get_time();
++        int64_t until = 0;
++        if (!audio_playback_queue_.empty()) {
++            if (!audio_playback_queue_.front().answer || !voice_.rests(now) || voice_.enough(WaitingMsLocked()) || now >= voice_.latest()) {
++                task = std::move(audio_playback_queue_.front());
++                audio_playback_queue_.pop_front();
++                if (task.answer) {
++                    PlaysLocked(task, now);
++                }
++                return true;
++            }
++            until = voice_.latest();
++        } else if ((until = voice_.hide_at())) {
++            if (decode_in_flight_ || !audio_decode_queue_.empty()) {
++                until += 20000;  // the right piece is being unpacked, and that takes half as long
++            }
++            if (now >= until) {
++                task.pcm = bridge_.make(codec_->output_sample_rate() / 1000 * boop_robot::Voice::STEP);
++                playback_drained_notified_ = false;  // somebody may begin to wait for its end
++                voice_.plays(now, boop_robot::Voice::STEP, false, true, false);
++                return true;
++            }
++        }
++        if (until > now) {
++            audio_queue_cv_.wait_for(lock, std::chrono::microseconds(until - now));
++        } else {
++            audio_queue_cv_.wait(lock);
++        }
++    }
++    return false;
+ }
+ 
++// Boop: a piece of his voice is about to sound. It gets a joint if there was a bridge, and a bridge before it if others got lost on the way
++void AudioService::PlaysLocked(AudioTask& task, int64_t now) {
++    const int rate = codec_->output_sample_rate(), owes = voice_.owes(task.gone);
++    if (voice_.fresh()) {
++        bridge_.begin(rate);
++    }
++    std::vector<int16_t> gone;
++    if (owes) {  // some pieces before this one never came
++        gone = bridge_.make(rate / 1000 * owes);
++        voice_.plays(now, owes, task.opens, true, false);
++    }
++    bridge_.next(task.pcm);
++    voice_.plays(now, static_cast<int>(task.pcm.size() * 1000 / rate), task.opens && !owes, false, bridge_.quiet());
++    task.pcm.insert(task.pcm.begin(), gone.begin(), gone.end());
++}
++
++int AudioService::WaitingMsLocked() const {
++    return static_cast<int>(audio_decode_queue_.size() + audio_playback_queue_.size() + decode_in_flight_) * decoder_duration_ms_;
++}
++
+ void AudioService::OpusCodecTask() {
++    const auto quiet = [](const std::vector<int16_t>& pcm) {  // Boop: he takes a breath
++        return std::all_of(pcm.begin(), pcm.end(), [](int16_t v) { return v > -300 && v < 300; });
++    };
+     while (true) {
+         std::unique_lock<std::mutex> lock(audio_queue_mutex_);
+         audio_queue_cv_.wait(lock, [this]() {
+@@ -445,11 +556,14 @@
+             task.timestamp = packet->timestamp;
+             task.playback_id = packet->playback_id;
+             task.media_position_ms = packet->media_position_ms;
++            task.number = packet->number, task.answer = packet->answer, task.opens = packet->opens, task.gone = packet->gone;
+ #ifdef CONFIG_STACKCHAN_AI_AUDIO_METRICS
+             task.reply_id = packet->reply_id;
+ #endif
+ 
+-            SetDecodeSampleRate(packet->sample_rate, packet->frame_duration);
++            // Boop: the decoder makes 24 kHz from every recording. The pop is one of 16 kHz, his voice is not: until now it was closed, opened and closed again in every talk,
++            // with a resampler for the pop. What stays open can't fail to open
++            SetDecodeSampleRate(codec_->output_sample_rate(), packet->frame_duration);
+             bool decoded = false;
+             if (opus_decoder_ != nullptr) {
+                 task.pcm.resize(decoder_frame_size_);
+@@ -490,12 +604,21 @@
+             } else {
+                 ESP_LOGE(TAG, "Audio decoder is not configured");
+             }
++            if (packet->soft) {
++                std::for_each(task.pcm.begin(), task.pcm.end(), [](int16_t& v) { v /= 2; });
++            }
++            const bool breath = decoded && task.answer && quiet(task.pcm);
+ 
+             lock.lock();
++            decode_in_flight_ = false;
+             if (decoded && generation == playback_generation_ && !service_stopped_.load()) {
++                if (voice_.stretch(esp_timer_get_time(), WaitingMsLocked(), breath)) {
++                    const size_t n = task.pcm.size();
++                    task.pcm.resize(n * 2);
++                    std::copy_n(task.pcm.begin(), n, task.pcm.begin() + n);
++                }
+                 audio_playback_queue_.push_back(std::move(task));
+             }
+-            decode_in_flight_ = false;
+             debug_statistics_.decode_count++;
+             const bool notify_drained = MarkPlaybackDrainedLocked();
+             audio_queue_cv_.notify_all();
+@@ -533,6 +656,8 @@
+                     packet->payload.resize(out.encoded_bytes);
+ 
+                     if (task.type == kAudioTaskTypeEncodeToSendQueue) {
++                        bool finished = false;
++                        int ahead = 0;
+                         {
+                             std::lock_guard<std::mutex> lock2(audio_queue_mutex_);
+                             /* Never let a full send queue stall encoding: stale realtime
+@@ -541,7 +666,15 @@
+                                 audio_send_queue_.pop_front();
+                             }
+                             audio_send_queue_.push_back(std::move(packet));
++                            finished = voice_.finished(esp_timer_get_time());
++                            ahead = voice_.ahead();
+                         }
++                        if (finished) {  // Boop: his face shows it, before the cloud knows it
++                            boop_robot::finished(true);
++                            if (ahead > 0) {
++                                SendSilence(ahead, std::move(task.pcm));
++                            }
++                        }
+                         if (callbacks_.on_send_queue_available) {
+                             callbacks_.on_send_queue_available();
+                         }
+@@ -651,8 +784,25 @@
+ 
+ bool AudioService::PushPacketToDecodeQueue(std::unique_ptr<AudioStreamPacket> packet, bool wait) {
+     std::unique_lock<std::mutex> lock(audio_queue_mutex_);
++    if (packet->answer) {  // Boop
++        if (!takes_) {
++            return false;
++        }
++        int missing = 0;
++#ifdef CONFIG_STACKCHAN_AI_AUDIO_METRICS
++        missing = packet->missing_before == UINT32_MAX ? 0 : static_cast<int>(std::min<uint32_t>(packet->missing_before, 1000));
++#endif
++        if (packet->payload.capacity() < 256) {  // what is small lands in the small memory, and there may be fifty of these
++            std::vector<uint8_t> big;
++            big.reserve(256);
++            big.assign(packet->payload.begin(), packet->payload.end());
++            packet->payload.swap(big);
++        }
++        packet->opens = std::exchange(sentence_opens_, false);
++        packet->gone = voice_.came(esp_timer_get_time(), packet->frame_duration, missing, packet->opens);
++    }
+     const uint32_t generation = playback_generation_;
+-    if (audio_decode_queue_.size() >= MAX_DECODE_PACKETS_IN_QUEUE) {
++    if (audio_decode_queue_.size() >= (wait ? MAX_DECODE_PACKETS_IN_QUEUE : MAX_UNASKED_PACKETS_IN_QUEUE)) {
+ #ifdef CONFIG_STACKCHAN_AI_AUDIO_METRICS
+         if (packet->reply_id && packet->reply_id == reply_.id) {
+             if (wait) {
+@@ -675,6 +825,10 @@
+         return false;
+     }
+     playback_drained_notified_ = false;
++    if (++pushed_ == 0) {
++        ++pushed_;  // Boop: 0 has no place in the row
++    }
++    packet->number = pushed_;
+     audio_decode_queue_.push_back(std::move(packet));
+     audio_queue_cv_.notify_all();
+     return true;
+@@ -734,6 +888,10 @@
+                 esp_ae_rate_cvt_reset(input_resampler_);
+             }
+         }
++        {
++            std::lock_guard<std::mutex> lock(audio_queue_mutex_);
++            called_ = kNobodyCalled;
++        }
+         audio_engine_->EnableWakeWordDetection(true);
+         xEventGroupSetBits(event_group_, AS_EVENT_WAKE_WORD_RUNNING);
+     } else {
+@@ -758,21 +916,30 @@
+ #endif
+ }
+ 
+-void AudioService::EnableVoiceProcessing(bool enable) {
++void AudioService::EnableVoiceProcessing(bool enable, bool at_once) {
+     ESP_LOGD(TAG, "%s voice processing", enable ? "Enabling" : "Disabling");
+ 
+     if (enable) {
+         if (!InitializeAudioEngine()) {
+             return;
+         }
+-        ResetDecoder();
+-        audio_input_need_warmup_ = true;
+-        {
+-            std::lock_guard<std::mutex> lock(input_resampler_mutex_);
++        if (!at_once) {
++            Silence(false, true);
++            audio_engine_->ForgetName();
++            {
++                std::lock_guard<std::mutex> lock(audio_queue_mutex_);
++                called_ = kNobodyCalled;
++            }
++            audio_input_need_warmup_ = true;
++            std::lock_guard<std::mutex> lock(input_resampler_mutex_);  // at once: somebody may just say something, and nothing shall click in it
+             if (input_resampler_ != nullptr) {
+                 esp_ae_rate_cvt_reset(input_resampler_);
+             }
+         }
++        {
++            std::lock_guard<std::mutex> lock(audio_queue_mutex_);
++            voice_.listens();
++        }
+         audio_engine_->EnableVoiceProcessing(true);
+         xEventGroupSetBits(event_group_, AS_EVENT_AUDIO_PROCESSOR_RUNNING);
+     } else {
+@@ -813,7 +980,19 @@
+ 
+ void AudioService::SetCallbacks(AudioServiceCallbacks& callbacks) { callbacks_ = callbacks; }
+ 
+-void AudioService::PlaySound(const std::string_view& ogg) {
++void AudioService::DingWhenQuiet() {
++    bool now;
++    {
++        std::lock_guard<std::mutex> lock(audio_queue_mutex_);
++        wants_ding_ = called_ == kCalled || called_ == kTheyGoOn;
++        now = called_ == kNobodyCalled || called_ == kTheyWait;
++    }
++    if (now) {
++        boop_robot::ding();
++    }
++}
++
++void AudioService::PlaySound(const std::string_view& ogg, int skip, bool soft) {
+     if (!codec_->output_enabled()) {
+         esp_timer_stop(audio_power_timer_);
+         esp_timer_start_periodic(audio_power_timer_, AUDIO_POWER_CHECK_INTERVAL_MS * 1000);
+@@ -825,8 +1004,12 @@
+ 
+     auto demuxer = std::make_unique<OggDemuxer>();
+     demuxer->OnPacket(
+-        [this](const uint8_t* data, int sample_rate, int frame_duration_ms, size_t size) {
++        [this, &skip, soft](const uint8_t* data, int sample_rate, int frame_duration_ms, size_t size) {
++            if (skip-- > 0) {
++                return;
++            }
+             auto packet = std::make_unique<AudioStreamPacket>();
++            packet->soft = soft;
+             packet->sample_rate = sample_rate;
+             packet->frame_duration = frame_duration_ms;
+             packet->payload.resize(size);
+@@ -847,10 +1030,19 @@
+     return IsPlaybackDrainedLocked();
+ }
+ 
+-void AudioService::ResetDecoder() {
++void AudioService::ResetDecoder() { Silence(false, false); }
++
++// Boop: cut: somebody has stopped him. polite: not when the beginning of his next answer is here already
++void AudioService::Silence(bool cut, bool polite) {
+     bool notify_drained = false;
+     {
+         std::lock_guard<std::mutex> lock(audio_queue_mutex_);
++        if (polite && takes_) {
++            return;
++        }
++        if (cut) {
++            cut_ = true, cut_at_ = esp_timer_get_time();
++        }
+         ++playback_generation_;
+         std::unique_lock<std::mutex> decoder_lock(decoder_mutex_);
+         if (opus_decoder_ != nullptr) {
+@@ -861,14 +1053,140 @@
+         audio_decode_queue_.clear();
+         audio_playback_queue_.clear();
+         audio_testing_queue_.clear();
++        takes_ = false;
++        voice_.ends();
++        std::erase_if(marks_, [](const Mark& m) { return !m.even_if_cut; });
++        audio_engine_->SaysHisName(false);
+         notify_drained = MarkPlaybackDrainedLocked();
+         audio_queue_cv_.notify_all();
+     }
+     if (notify_drained && callbacks_.on_playback_drained) {
+         callbacks_.on_playback_drained();
++    }
++}
++
++// ---------------------------------------------------------------- Boop: his answers
++bool AudioService::BeginAnswer() {
++    std::lock_guard<std::mutex> lock(audio_queue_mutex_);
++    // Half a second after somebody has stopped him nobody can have asked anything new. The next part of the same answer was on its way already,
++    // because the cloud had not heard of it yet
++    if (cut_ && esp_timer_get_time() - cut_at_ < 500000) {
++        return false;
++    }
++    if (IsPlaybackDrainedLocked()) {
++        std::lock_guard<std::mutex> decoder_lock(decoder_mutex_);
++        if (opus_decoder_ != nullptr) {
++            esp_opus_dec_reset(opus_decoder_);
++        }
++    }
++    takes_ = sentence_opens_ = true, cut_ = false;
++    voice_.begins();
++    return true;
++}
++
++bool AudioService::BeginSentence(const char* text) {
++    std::lock_guard<std::mutex> lock(audio_queue_mutex_);
++    sentence_opens_ = true;
++    if (!cut_) {
++        HisNameLocked(boop_robot::OwnVoice::name_in(text));
++    }
++    return !cut_;
++}
++
++// When he has said everything that is here so far, a sentence begins with the words that wake him, or one without
++void AudioService::HisNameLocked(bool says) {
++    marks_.push_back({pushed_, false, [this, says]() { audio_engine_->SaysHisName(says); }});
++    RunMarksLocked();
++}
++
++void AudioService::EndAnswer() {
++    std::lock_guard<std::mutex> lock(audio_queue_mutex_);
++    HisNameLocked(false);
++    voice_.ends();
++    HeardLocked();
++    audio_queue_cv_.notify_all();
++}
++
++void AudioService::CutAnswer() { Silence(true, false); }
++
++void AudioService::Patience(int ms, int pieces, bool in_words) {
++    std::lock_guard<std::mutex> lock(audio_queue_mutex_);
++    voice_.patience(ms, pieces, in_words);
++}
++
++boop_robot::Voice::Words AudioService::WhatToTell() {
++    auto words = boop_robot::Voice::NOTHING;
++    {
++        std::lock_guard<std::mutex> lock(audio_queue_mutex_);
++        if (audio_send_queue_.empty()) {
++            words = voice_.tells(esp_timer_get_time());
++        }
+     }
++    if (words == boop_robot::Voice::I_LISTEN) {
++        boop_robot::finished(false);  // his face, too
++    }
++    return words;
+ }
+ 
++// Boop: somebody seems to have finished. Runs in the codec's task. pcm: has the right size, and nobody needs it any more.
++// Each one is packed for real, although they all sound the same: the packer and the cloud's unpacker remember what came before, and with copies
++// what somebody says afterwards would come out a bit wrong
++void AudioService::SendSilence(int pieces, std::vector<int16_t>&& pcm) {
++    std::fill(pcm.begin(), pcm.end(), 0);
++    for (; pieces > 0; --pieces) {
++        auto silence = std::make_unique<AudioStreamPacket>();
++        silence->sample_rate = 16000;
++        silence->frame_duration = OPUS_FRAME_DURATION_MS;
++        silence->payload.resize(encoder_outbuf_size_);
++        esp_audio_enc_in_frame_t in = {
++            .buffer = (uint8_t*)(pcm.data()),
++            .len = (uint32_t)(encoder_frame_size_ * sizeof(int16_t)),
++        };
++        esp_audio_enc_out_frame_t out = {
++            .buffer = silence->payload.data(),
++            .len = (uint32_t)encoder_outbuf_size_,
++            .encoded_bytes = 0,
++        };
++        if (esp_opus_enc_process(opus_encoder_, &in, &out) != ESP_AUDIO_ERR_OK) {
++            return;
++        }
++        silence->payload.resize(out.encoded_bytes);
++        std::lock_guard<std::mutex> lock(audio_queue_mutex_);
++        if (audio_send_queue_.size() >= MAX_SEND_PACKETS_IN_QUEUE / 2) {
++            return;  // the line is still not open, and the rest of the room is for what somebody says
++        }
++        audio_send_queue_.push_back(std::move(silence));
++    }
++}
++
++void AudioService::Understood() {
++    std::lock_guard<std::mutex> lock(audio_queue_mutex_);
++    voice_.understood(esp_timer_get_time());
++}
++
++void AudioService::WhenHeard(std::function<void()> what, bool even_if_cut) {
++    std::lock_guard<std::mutex> lock(audio_queue_mutex_);
++    marks_.push_back({pushed_, even_if_cut, std::move(what)});
++    RunMarksLocked();
++}
++
++void AudioService::HeardLocked() {  // perhaps he has said everything
++    if (IsPlaybackDrainedLocked() && voice_.on() && voice_.over()) {
++        takes_ = false;
++        boop_robot::answered(voice_.done());
++    }
++    RunMarksLocked();
++}
++
++void AudioService::RunMarksLocked() {
++    const bool silent = IsPlaybackDrainedLocked();
++    while (!marks_.empty() && (silent || static_cast<int32_t>(marks_.front().after - heard_) <= 0)) {
++        const auto what = std::move(marks_.front().what);
++        marks_.pop_front();
++        what();
++    }
++}
++
+ #ifdef CONFIG_STACKCHAN_AI_AUDIO_METRICS
+ void AudioService::BeginReplyMetrics() {
+     std::lock_guard<std::mutex> lock(audio_queue_mutex_);
+@@ -933,6 +1251,7 @@
+         LogReplyMetricsLocked();
+     }
+ #endif
++    HeardLocked();  // Boop
+     if (!IsPlaybackDrainedLocked() || playback_drained_notified_) {
+         return false;
+     }
+--- a/xiaozhi-esp32/main/audio/audio_service.h
++++ b/xiaozhi-esp32/main/audio/audio_service.h
+@@ -4,6 +4,8 @@
+ #include <atomic>
+ #include <chrono>
+ #include <condition_variable>
++#include <deque>
++#include <functional>
+ #include <memory>
+ #include <mutex>
+ 
+@@ -22,6 +24,9 @@
+ #include "audio_debugger.h"
+ #include "audio_engine.h"
+ #include "fixed_queue.h"
++#include "hal/boop/bridge.h"
++#include "hal/boop/own_voice.h"
++#include "hal/boop/voice.h"
+ #include "ogg_demuxer.h"
+ #include "protocol.h"
+ #ifdef CONFIG_STACKCHAN_AI_AUDIO_METRICS
+@@ -43,8 +48,9 @@
+ #define OPUS_FRAME_DURATION_MS 60
+ #define MAX_ENCODE_TASKS_IN_QUEUE 2
+ #define MAX_PLAYBACK_TASKS_IN_QUEUE 2
+-#define MAX_DECODE_PACKETS_IN_QUEUE (1200 / OPUS_FRAME_DURATION_MS)
+-#define MAX_SEND_PACKETS_IN_QUEUE (2400 / OPUS_FRAME_DURATION_MS)
++#define MAX_DECODE_PACKETS_IN_QUEUE (3000 / OPUS_FRAME_DURATION_MS)
++#define MAX_UNASKED_PACKETS_IN_QUEUE (9000 / OPUS_FRAME_DURATION_MS)  // Boop: over UDP nobody can ask the cloud to wait, and what finds no room is lost
++#define MAX_SEND_PACKETS_IN_QUEUE (4800 / OPUS_FRAME_DURATION_MS)  // Boop: what somebody says while the line to the cloud opens waits here
+ #define AUDIO_TESTING_MAX_DURATION_MS 10000
+ #define MAX_TIMESTAMPS_IN_QUEUE 3
+ 
+@@ -107,6 +113,10 @@
+ #ifdef CONFIG_STACKCHAN_AI_AUDIO_METRICS
+     uint32_t reply_id = 0;
+ #endif
++    // Boop: its place in the row, so many milliseconds before it never came, whether it begins a sentence, and whether it is his voice
++    uint32_t number = 0;
++    int gone = 0;
++    bool opens = false, answer = false;
+ };
+ 
+ struct DebugStatistics {
+@@ -141,7 +151,7 @@
+ 
+     void EnableWakeWordDetection(bool enable);
+     void ReleaseWakeWordResources();
+-    void EnableVoiceProcessing(bool enable);
++    void EnableVoiceProcessing(bool enable, bool at_once = false);  // Boop: at_once: nothing of his voice is in the air, so the first word counts
+     void EnableAudioTesting(bool enable);
+     void EnableDeviceAec(bool enable);
+ 
+@@ -149,9 +159,23 @@
+ 
+     bool PushPacketToDecodeQueue(std::unique_ptr<AudioStreamPacket> packet, bool wait = false);
+     std::unique_ptr<AudioStreamPacket> PopPacketFromSendQueue();
+-    void PlaySound(const std::string_view& sound);
++    void PlaySound(const std::string_view& sound, int skip = 0, bool soft = false);  // Boop: skip: without so many pieces at the beginning
++    // Boop: the sound that says "I listen". But somebody who asks in one breath with his name needs no sound, it would only drown the question. So it waits
++    // until nobody speaks
++    void DingWhenQuiet();
+     bool ReadAudioData(std::vector<int16_t>& data, int sample_rate, int samples);
+     void ResetDecoder();
++    // Boop: his answers, see voice.h. All of these may be called from any task
++    bool BeginAnswer();     // the cloud will speak: from now on its sound is taken. false: that still belongs to what somebody has just stopped
++    bool BeginSentence(const char* text = "");  // false: somebody has stopped him, so nobody has to see it
++    void EndAnswer();       // it has sent everything
++    void CutAnswer();       // somebody has stopped him: silence now, and nothing more until the next BeginAnswer()
++    void Understood();      // the cloud knows what was said to him
++    void Patience(int ms, int pieces, bool in_words);  // see Tune in tune.h: when he believes that somebody has finished
++    boop_robot::Voice::Words WhatToTell();  // that somebody has finished, or goes on. For the main task, when it has sent all pieces
++    // As soon as everything has been heard that came before this call. Right now, when nothing is left. It runs in the middle of the audio service, so
++    // it may only leave a note for the main task. even_if_cut: also when he is stopped before
++    void WhenHeard(std::function<void()> what, bool even_if_cut);
+ #ifdef CONFIG_STACKCHAN_AI_AUDIO_METRICS
+     void BeginReplyMetrics();
+     void ObserveReplyPacket(AudioStreamPacket& packet, bool speaking);
+@@ -205,6 +229,21 @@
+     bool output_in_flight_ = false;
+     bool playback_drained_notified_ = true;
+     uint32_t playback_generation_ = 0;
++    // Boop. All of it belongs to audio_queue_mutex_
++    struct Mark {
++        uint32_t after;
++        bool even_if_cut;
++        std::function<void()> what;
++    };
++    boop_robot::Voice voice_;
++    boop_robot::Bridge bridge_;                   // only the loudspeaker's task touches it
++    std::deque<Mark> marks_;
++    uint32_t pushed_ = 0, heard_ = 0;             // the last piece of sound that came into the queue, and the last one before the one that plays
++    bool takes_ = false, cut_ = false, sentence_opens_ = false;
++    int64_t cut_at_ = 0;
++    enum { kNobodyCalled, kCalled, kTheyWait, kTheyGoOn } called_ = kNobodyCalled;  // his name, and how it goes on
++    int64_t called_at_ = 0, asks_since_ = 0;
++    bool wants_ding_ = false;
+     // For server AEC
+     FixedQueue<uint32_t, MAX_TIMESTAMPS_IN_QUEUE> timestamp_queue_;
+ 
+@@ -217,6 +256,7 @@
+ #endif
+     std::atomic<bool> service_stopped_{true};
+     std::atomic<bool> audio_input_need_warmup_{false};
++    std::atomic<int64_t> sounds_until_{0};        // Boop: so long there may be an echo in the room
+ 
+     esp_timer_handle_t audio_power_timer_ = nullptr;
+     std::chrono::steady_clock::time_point last_input_time_;
+@@ -226,11 +266,20 @@
+     void AudioOutputTask();
+     void OpusCodecTask();
+     void PushTaskToEncodeQueue(AudioTaskType type, std::vector<int16_t>&& pcm);
++    void SendSilence(int pieces, std::vector<int16_t>&& pcm);
+     bool InitializeAudioEngine();
+     void SetDecodeSampleRate(int sample_rate, int frame_duration);
+     void CheckAndUpdateAudioPowerState();
+     bool IsPlaybackDrainedLocked() const;
+     bool MarkPlaybackDrainedLocked();
++    // Boop
++    void Silence(bool cut, bool polite);
++    bool WaitForSound(std::unique_lock<std::mutex>& lock, AudioTask& task);
++    void PlaysLocked(AudioTask& task, int64_t now);
++    int WaitingMsLocked() const;
++    void RunMarksLocked();
++    void HeardLocked();
++    void HisNameLocked(bool says);
+ #ifdef CONFIG_STACKCHAN_AI_AUDIO_METRICS
+     // All measurements and the reply boundary are protected by audio_queue_mutex_.
+     stackchan::ReplyAudioMetrics reply_;
+--- a/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc
++++ b/xiaozhi-esp32/main/audio/engines/afe_audio_engine.cc
+@@ -7,7 +7,9 @@
+ 
+ #include <esp_heap_caps.h>
+ #include <esp_log.h>
++#include <esp_ns.h>
+ #include <esp_timer.h>
++#include <esp_vad.h>
+ #include <esp_vadn_models.h>
+ 
+ #include "audio_service.h"
+@@ -129,6 +131,18 @@
+         return true;
+     }
+ 
++    // Boop: his own voice is taken out before the AFE gets the sound (hal/boop/own_voice.h), so that he hears his name while he speaks. For that the microphone is
++    // softer, and what comes from there is one channel, as loud as it always was
++    if (codec_->input_reference()) {
++        own_voice_ = boop_robot::own_voice();
++    }
++    if (own_voice_ != nullptr) {
++        codec_->SetInputGain(boop_robot::OwnVoice::GAIN);
++        if (codec_->input_enabled()) {  // it only looks at that when it is switched on
++            codec_->EnableInput(false);
++            codec_->EnableInput(true);
++        }
++    }
+     int ref_num = codec_->input_reference() ? 1 : 0;
+     std::string input_format;
+     for (int i = 0; i < codec_->input_channels() - ref_num; ++i) {
+@@ -137,21 +151,39 @@
+     for (int i = 0; i < ref_num; ++i) {
+         input_format.push_back('R');
+     }
++    if (own_voice_ != nullptr) {
++        input_format = "M";
++    }
+ 
+     char* vad_model_name =
+         models_ == nullptr ? nullptr : esp_srmodel_filter(models_, ESP_VADN_PREFIX, nullptr);
+     afe_config_t* afe_config =
+-        afe_config_init(input_format.c_str(), models_, AFE_TYPE_FD, AFE_MODE_LOW_COST);
++        afe_config_init(input_format.c_str(), models_,
++                        own_voice_ != nullptr ? AFE_TYPE_SR : AFE_TYPE_FD, AFE_MODE_LOW_COST);
+     if (afe_config == nullptr) {
+         ESP_LOGE(TAG, "Failed to create AFE configuration");
+         return false;
+     }
+ 
+-    afe_config->aec_init = codec_->input_reference();
++    afe_config->aec_init = codec_->input_reference() && own_voice_ == nullptr;
+     afe_config->aec_mode = AEC_MODE_FD_LOW_COST;
+     afe_config->aec_nlp_level = AEC_NLP_LEVEL_VERYAGGR;
+     afe_config->ns_init = false;
+-    afe_config->vad_init = kUseAfeForVoiceProcessing;
++    // Boop: the cloud gets his words without the hum of the room (hal/boop/clean.h), and the detector of voices hears the same (hal/boop/hum.h). In the AFE it would get the hum, too
++    if (vad_handle_t vad = kUseAfeForVoiceProcessing ? vad_create_with_param(VAD_MODE_1, 16000, 30, boop_robot::Hum::VOICE, boop_robot::Hum::OVER) : nullptr) {
++        hum_ = std::make_unique<boop_robot::Hum>(
++            [](void* it, int16_t* piece) {
++                const auto detector = static_cast<vad_handle_t>(it);
++                if (piece == nullptr) {
++                    vad_reset_trigger(detector);
++                    return false;
++                }
++                return vad_process_with_trigger(detector, piece) == VAD_SPEECH;
++            },
++            vad);
++    }
++    clean_ = std::make_unique<boop_robot::Clean>(ns_process, ns_pro_create(10, 1, 16000));
++    afe_config->vad_init = kUseAfeForVoiceProcessing && hum_ == nullptr;
+     afe_config->vad_mode = VAD_MODE_0;
+     afe_config->vad_min_noise_ms = 100;
+     if (vad_model_name != nullptr) {
+@@ -198,11 +230,15 @@
+     if (wake_detector_ == WakeDetector::kWakeNet) {
+         afe_iface_->disable_wakenet(afe_data_);
+     }
+-    if (codec_->input_reference()) {
++    if (codec_->input_reference() && own_voice_ == nullptr) {
+         afe_iface_->disable_aec(afe_data_);
+     }
+     afe_iface_->print_pipeline(afe_data_);
+ 
++    if (auto* memory = static_cast<int16_t*>(heap_caps_calloc(boop_robot::Called::ROOM, sizeof(int16_t), MALLOC_CAP_SPIRAM))) {
++        called_ = std::make_unique<boop_robot::Called>(memory);  // Boop. It stays as long as the program runs
++    }
++
+     if (processing_task_stack_ == nullptr) {
+         processing_task_stack_ = static_cast<StackType_t*>(
+             heap_caps_malloc(kProcessingTaskStackSize, MALLOC_CAP_SPIRAM));
+@@ -220,12 +256,13 @@
+     }
+ 
+     // Like the Opus task, this task uses the FPU and would otherwise be pinned to
+-    // whichever core it first runs on. Core 0 is already loaded by audio_input,
+-    // so keep the fetch side (VAD and WakeNet) on core 1.
++    // whichever core it first runs on.
++    // Boop: on the microphone's half. M5Stack has it on core 1, because their echo canceller keeps core 0 busy all day. Ours works only while he makes a
++    // sound, so there is room, and over there this task took the chip away from the painter for up to 20 ms at a time: see README.md, "Who runs when"
+ #if CONFIG_FREERTOS_UNICORE
+     const BaseType_t processing_task_core = tskNO_AFFINITY;
+ #else
+-    const BaseType_t processing_task_core = 1;
++    const BaseType_t processing_task_core = 0;
+ #endif
+     processing_task_ = xTaskCreateStaticPinnedToCore(
+         [](void* arg) {
+@@ -248,7 +285,8 @@
+     const char* detector = wake_detector_ == WakeDetector::kWakeNet
+                                ? "WakeNet"
+                                : (wake_detector_ == WakeDetector::kMultiNet ? "MultiNet" : "none");
+-    ESP_LOGI(TAG, "Initialized FD AFE, detector: %s, NS: off, feed: %d, fetch: %d", detector,
++    ESP_LOGI(TAG, "Initialized %s AFE, detector: %s, NS: off, feed: %d, fetch: %d",
++             own_voice_ != nullptr ? "SR" : "FD", detector,
+              afe_iface_->get_feed_chunksize(afe_data_), afe_iface_->get_fetch_chunksize(afe_data_));
+     ESP_LOGI(TAG, "After AFE create: free=%u min=%u largest=%u",
+              heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+@@ -273,7 +311,14 @@
+     input_buffer_.insert(input_buffer_.end(), data.begin(), data.end());
+     size_t chunk_size = afe_iface_->get_feed_chunksize(afe_data_) * codec_->input_channels();
+     while (input_buffer_.size() >= chunk_size) {
+-        afe_iface_->feed(afe_data_, input_buffer_.data());
++        if (auto* own = own_voice_.load(); own != nullptr) {  // Boop
++            afe_iface_->feed(afe_data_, own->take(input_buffer_.data(), loudspeaker_.load()));
++            if (const auto told = own->tell(); told.pieces > 0) {
++                boop_robot::tell(told);
++            }
++        } else {
++            afe_iface_->feed(afe_data_, input_buffer_.data());
++        }
+         input_buffer_.erase(input_buffer_.begin(), input_buffer_.begin() + chunk_size);
+     }
+ }
+@@ -303,7 +348,7 @@
+     if (enable) {
+         xEventGroupSetBits(event_group_, kVoiceProcessingEnabled);
+     } else {
+-        xEventGroupClearBits(event_group_, kVoiceProcessingEnabled);
++        xEventGroupClearBits(event_group_, kVoiceProcessingEnabled | kAfterName);
+         is_speaking_ = false;
+     }
+     UpdateActiveState();
+@@ -317,6 +362,25 @@
+     UpdateAecState();
+ }
+ 
++// Boop: with the echo canceller the microphone's task took 61 % of a core all day (measured 2026-12-28), and most of the day there is no echo. It also filled the cache that the
++// pictures need. So it works only while the loudspeaker does, and a moment longer
++void AfeAudioEngine::Loudspeaker(bool sounds) {
++    if (loudspeaker_.exchange(sounds) != sounds) {
++        UpdateAecState();
++    }
++}
++
++void AfeAudioEngine::SaysHisName(bool says) {
++    if (auto* own = own_voice_.load(); own != nullptr) {
++        own->says_name(says);
++    }
++}
++
++void AfeAudioEngine::ForgetName() {
++    xEventGroupClearBits(event_group_, kAfterName);
++    UpdateActiveState();
++}
++
+ bool AfeAudioEngine::HasWakeWord() const { return wake_detector_ != WakeDetector::kNone; }
+ 
+ bool AfeAudioEngine::IsWakeWordDetectionEnabled() const {
+@@ -346,9 +410,10 @@
+ }
+ 
+ void AfeAudioEngine::UpdateActiveState() {
++    std::lock_guard<std::mutex> one_at_a_time(active_mutex_);  // Boop: or the task that asked first may have the last word, and he is deaf
+     EventBits_t bits = xEventGroupGetBits(event_group_);
+     const bool afe_active =
+-        afe_data_ != nullptr && ((bits & kWakeWordEnabled) ||
++        afe_data_ != nullptr && ((bits & (kWakeWordEnabled | kAfterName)) ||
+                                  (kUseAfeForVoiceProcessing && (bits & kVoiceProcessingEnabled)));
+     if (afe_active) {
+         xEventGroupSetBits(event_group_, kAfeActive);
+@@ -374,7 +439,8 @@
+ }
+ 
+ void AfeAudioEngine::UpdateAecState() {
+-    if (afe_data_ == nullptr || codec_ == nullptr || !codec_->input_reference()) {
++    if (afe_data_ == nullptr || codec_ == nullptr || !codec_->input_reference() ||
++        own_voice_ != nullptr) {
+         return;
+     }
+     afe_control_dirty_ = true;
+@@ -388,10 +454,14 @@
+         } else {
+             afe_iface_->disable_wakenet(afe_data_);
+         }
++        // Boop: in a real room Espressif's own limit is a hair too high
++        afe_iface_->set_wakenet_threshold(afe_data_, 1, boop_robot::OwnVoice::KEEN);
+     }
+-    if (codec_->input_reference()) {
+-        const bool enable_aec = (bits & kWakeWordEnabled) ||
+-                                (device_aec_enabled_.load() && (bits & kVoiceProcessingEnabled));
++    if (codec_->input_reference() && own_voice_ == nullptr) {
++        const bool enable_aec =
++            loudspeaker_.load() &&
++            ((bits & (kWakeWordEnabled | kAfterName)) ||
++             (device_aec_enabled_.load() && (bits & kVoiceProcessingEnabled)));
+         if (enable_aec) {
+             afe_iface_->enable_aec(afe_data_);
+         } else {
+@@ -440,15 +510,52 @@
+         }
+ 
+         EventBits_t bits = xEventGroupGetBits(event_group_);
++        const bool after_name = bits & kAfterName;
++        if (called_) {
++            called_->hears(result->data, result->data_size / sizeof(int16_t));
++        }
+         if (bits & kWakeWordEnabled) {
+             HandleWakeWordResult(result);
+         }
++        if (after_name && !AfterName(bits & kVoiceProcessingEnabled)) {
++            bits &= ~kVoiceProcessingEnabled;  // not yet
++        }
+         if (kUseAfeForVoiceProcessing && (bits & kVoiceProcessingEnabled)) {
+-            HandleVoiceResult(result);
++            HandleVoiceResult(result, after_name);
++            if (!after_name && called_ && called_->doubts()) {  // Boop: was that a question at all?
++                HowTheyGoOn();
++            }
+         }
+     }
+ }
+ 
++// Boop: one more piece after his name. How do they go on? That may change once: it was only a noise, and they do wait for him
++boop_robot::Called::Answer AfeAudioEngine::HowTheyGoOn() {
++    const auto before = called_->how();
++    const auto how = called_->after();
++    if (how != before && called_callback_) {
++        called_callback_(how == boop_robot::Called::THEY_GO_ON, called_->speaks());
++    }
++    return how;
++}
++
++// Boop: one more piece after his name. wanted: the program has understood that he shall listen now. true: the cloud may get it, and what waits here
++bool AfeAudioEngine::AfterName(bool wanted) {
++    const auto how = HowTheyGoOn();
++    if (how != boop_robot::Called::NOT_YET && wanted) {
++        xEventGroupClearBits(event_group_, kAfterName);
++        if (how == boop_robot::Called::THEY_GO_ON && vad_state_change_callback_) {
++            is_speaking_ = true;  // they have spoken, even when they have finished meanwhile
++            vad_state_change_callback_(true);
++        }
++        return true;
++    }
++    if (called_->since() > 60) {  // for two seconds nobody has wanted it
++        ForgetName();
++    }
++    return false;
++}
++
+ void AfeAudioEngine::HandleWakeWordResult(const afe_fetch_result_t* result) {
+     if (wake_detector_ == WakeDetector::kMultiNet) {
+         custom_wake_word_->FeedMono(result->data, result->data_size / sizeof(int16_t));
+@@ -461,6 +568,10 @@
+     if (result->wakeup_state != WAKENET_DETECTED) {
+         return;
+     }
++    if (auto* own = own_voice_.load(); own != nullptr && own->says_name()) {
++        ESP_LOGI(TAG, "He has said his name himself");
++        return;
++    }
+ 
+     int model_index = result->wakenet_model_index - 1;
+     if (model_index < 0 || model_index >= static_cast<int>(wake_words_.size())) {
+@@ -469,6 +580,10 @@
+     }
+ 
+     last_detected_wake_word_ = wake_words_[model_index];
++    if (called_) {
++        called_->name();
++        xEventGroupSetBits(event_group_, kAfterName);
++    }
+     xEventGroupClearBits(event_group_, kWakeWordEnabled);
+     // UpdateActiveState marks the AFE controls dirty; the next loop iteration
+     // of ProcessingTask disables WakeNet via ApplyAfeControls.
+@@ -476,17 +591,39 @@
+     if (wake_word_detected_callback_) {
+         wake_word_detected_callback_(last_detected_wake_word_);
+     }
++    if (!called_ && called_callback_) {  // Boop: without the memory for it nobody knows how they go on
++        called_callback_(false, 0);
++    }
+ }
+ 
+-void AfeAudioEngine::HandleVoiceResult(const afe_fetch_result_t* result) {
++void AfeAudioEngine::HandleVoiceResult(const afe_fetch_result_t* result, bool after_name) {
+     if (output_reset_pending_.exchange(false)) {
+         output_buffer_.clear();
++        if (hum_) {
++            hum_->begins();
++        }
++        if (called_ && !after_name) {
++            called_->begins(result->data_size / sizeof(int16_t));
++        }
+     }
++
++    // Boop: it comes out of the two seconds, whole pieces. When the packer is busy they wait there, and nothing gets lost. One each time is twice as fast as anybody speaks. With two of them the
++    // packer had that half of the chip nearly for itself for a tenth of a second, right after his name, and his face could not show that he has heard it
++    std::vector<int16_t> piece;
++    const int16_t* heard = result->data;
++    int samples = result->data_size / sizeof(int16_t);
++    if (called_) {
++        piece.resize(frame_samples_);
++        samples = called_->take(piece.data(), frame_samples_) ? frame_samples_ : 0;
++        clean_->takes(piece.data(), samples);
++        heard = piece.data();
++    }
++    const bool speaks = hum_ ? hum_->speaks(heard, samples) : result->vad_state == VAD_SPEECH;
+     if (vad_state_change_callback_) {
+-        if (result->vad_state == VAD_SPEECH && !is_speaking_) {
++        if (speaks && !is_speaking_) {
+             is_speaking_ = true;
+             vad_state_change_callback_(true);
+-        } else if (result->vad_state == VAD_SILENCE && is_speaking_) {
++        } else if (!speaks && is_speaking_) {
+             is_speaking_ = false;
+             vad_state_change_callback_(false);
+         }
+@@ -495,7 +632,13 @@
+         return;
+     }
+ 
+-    size_t samples = result->data_size / sizeof(int16_t);
++    if (called_) {
++        if (samples > 0) {
++            output_callback_(std::move(piece));
++        }
++        return;
++    }
++
+     output_buffer_.insert(output_buffer_.end(), result->data, result->data + samples);
+     while (output_buffer_.size() >= static_cast<size_t>(frame_samples_)) {
+         if (output_buffer_.size() == static_cast<size_t>(frame_samples_)) {
+--- a/xiaozhi-esp32/main/audio/engines/afe_audio_engine.h
++++ b/xiaozhi-esp32/main/audio/engines/afe_audio_engine.h
+@@ -16,6 +16,10 @@
+ #include <freertos/task.h>
+ 
+ #include "audio_engine.h"
++#include "hal/boop/called.h"
++#include "hal/boop/clean.h"
++#include "hal/boop/hum.h"
++#include "hal/boop/own_voice.h"
+ #include "wake_words/wake_word_audio_cache.h"
+ 
+ class CustomWakeWord;
+@@ -31,6 +35,10 @@
+     void EnableWakeWordDetection(bool enable) override;
+     void EnableVoiceProcessing(bool enable) override;
+     void EnableDeviceAec(bool enable) override;
++    void Loudspeaker(bool sounds) override;
++    void SaysHisName(bool says) override;
++    void OnCalled(std::function<void(bool they_go_on, int for_ms)> callback) override { called_callback_ = std::move(callback); }
++    void ForgetName() override;
+ 
+     bool HasWakeWord() const override;
+     bool IsWakeWordDetectionEnabled() const override;
+@@ -56,7 +64,8 @@
+     static constexpr EventBits_t kWakeWordEnabled = 1 << 0;
+     static constexpr EventBits_t kVoiceProcessingEnabled = 1 << 1;
+     static constexpr EventBits_t kAfeActive = 1 << 2;
+-    static constexpr size_t kProcessingTaskStackSize = 4096;
++    static constexpr EventBits_t kAfterName = 1 << 3;  // Boop: he has heard his name, and nothing that comes now may get lost
++    static constexpr size_t kProcessingTaskStackSize = 4096 * 3;  // Boop: the noise filter needs more. It lies in the big memory
+ 
+     AudioCodec* codec_ = nullptr;
+     srmodel_list_t* models_ = nullptr;
+@@ -68,8 +77,9 @@
+     StaticTask_t* processing_task_buffer_ = nullptr;
+     StackType_t* processing_task_stack_ = nullptr;
+     int frame_samples_ = 0;
+-    bool is_speaking_ = false;
++    std::atomic<bool> is_speaking_{false};  // Boop: two tasks write it
+     std::atomic<bool> device_aec_enabled_{false};
++    std::atomic<bool> loudspeaker_{false};  // Boop
+     // Deferred AFE buffer reset, performed by ProcessingTask (see UpdateActiveState)
+     std::atomic<bool> reset_pending_{false};
+     // Deferred WakeNet/AEC toggles, applied by ProcessingTask (see ApplyAfeControls)
+@@ -87,6 +97,12 @@
+     std::vector<int16_t> input_buffer_;
+     std::vector<int16_t> output_buffer_;
+     std::mutex input_buffer_mutex_;
++    std::mutex active_mutex_;                     // Boop: two tasks decide whether the AFE works
++    std::unique_ptr<boop_robot::Called> called_;  // Boop: the last two seconds of what he hears. Only ProcessingTask touches it
++    std::unique_ptr<boop_robot::Clean> clean_;    // Boop: takes the hum of the room out of what the cloud gets. The same goes for it
++    std::unique_ptr<boop_robot::Hum> hum_;        // Boop: does somebody speak? And for that
++    std::function<void(bool, int)> called_callback_;
++    std::atomic<boop_robot::OwnVoice*> own_voice_{nullptr};  // Boop: takes his own voice out, before the AFE
+ 
+     std::function<void(const std::string&)> wake_word_detected_callback_;
+     std::function<void(std::vector<int16_t>&&)> output_callback_;
+@@ -103,11 +119,13 @@
+     void ProcessingTask();
+     void UpdateActiveState();
+     void UpdateAecState();
++    boop_robot::Called::Answer HowTheyGoOn();
+     void ApplyAfeControls();
+     void ApplyPendingReset();
+     void OutputRawAudio(const std::vector<int16_t>& data);
+     void HandleWakeWordResult(const afe_fetch_result_t* result);
+-    void HandleVoiceResult(const afe_fetch_result_t* result);
++    void HandleVoiceResult(const afe_fetch_result_t* result, bool after_name);
++    bool AfterName(bool wanted);
+ };
+ 
+ #endif
 --- a/xiaozhi-esp32/main/boards/common/backlight.cc
 +++ b/xiaozhi-esp32/main/boards/common/backlight.cc
 @@ -1,3 +1,4 @@
@@ -748,12 +2442,13 @@
  esp_err_t I2cDevice::ResetBus(const char* reason) {
 --- a/xiaozhi-esp32/main/boards/common/wifi_board.cc
 +++ b/xiaozhi-esp32/main/boards/common/wifi_board.cc
-@@ -1,3 +1,4 @@
+@@ -1,3 +1,5 @@
 +#include "hal/boop/boop_robot.h"
++#include "hal/boop/router.h"
  #include "wifi_board.h"
  
  #include "display.h"
-@@ -58,6 +59,7 @@
+@@ -58,6 +60,7 @@
      config.language = Lang::CODE;
      config.show_ota_config = true;
      config.show_sleep_config = true;
@@ -761,7 +2456,16 @@
  
      // Set a DHCP hostname so the router shows a friendly name instead of "espressif".
      // Uses the same "<prefix>-<last 2 MAC bytes>" scheme as the config AP SSID.
-@@ -161,6 +163,12 @@
+@@ -67,7 +70,7 @@
+         snprintf(hostname, sizeof(hostname), "%s-%02X%02X", config.ssid_prefix.c_str(), mac[4], mac[5]);
+         config.station_hostname = hostname;
+     }
+-    wifi_manager.Initialize(config);
++    boop_robot::strongest_router([&] { wifi_manager.Initialize(config); });
+ 
+     // Set unified event callback - forward to NetworkEvent with SSID data
+     wifi_manager.SetEventCallback([this](WifiEvent event, const std::string& data) {
+@@ -161,6 +164,12 @@
  
  void WifiBoard::OnWifiConnectTimeout(void* arg) {
      auto* board = static_cast<WifiBoard*>(arg);
@@ -809,3 +2513,141 @@
      bool HasMqttConfig() { return has_mqtt_config_; }
      bool HasWebsocketConfig() { return has_websocket_config_; }
      bool RequiresAppBinding() { return requires_app_binding_; }
+--- a/xiaozhi-esp32/main/protocols/mqtt_protocol.cc
++++ b/xiaozhi-esp32/main/protocols/mqtt_protocol.cc
+@@ -42,6 +42,7 @@
+ 
+     // Mark as dead first to prevent any pending scheduled tasks from executing
+     *alive_ = false;
++    mqtt_.reset();  // Boop: before the timer. A line that breaks just now would start it
+ 
+     if (reconnect_timer_ != nullptr) {
+         esp_timer_stop(reconnect_timer_);
+@@ -141,6 +142,8 @@
+                     }
+                 });
+             }
++        } else if (IsLate(root) && strcmp(type->valuestring, "mcp") != 0) {
++            ESP_LOGI(TAG, "That was for the talk before: %s", type->valuestring);
+         } else if (on_incoming_json_ != nullptr) {
+             on_incoming_json_(root);
+         }
+@@ -246,6 +249,15 @@
+     return udp->Send(encrypted) > 0;
+ }
+ 
++// Boop: all talks share this line. When somebody hangs up and calls again at once, the last answer may still be on its way, and he would begin to
++// speak it, without a sound
++bool MqttProtocol::IsLate(const cJSON* root) {
++    auto session_id = cJSON_GetObjectItem(root, "session_id");
++    std::lock_guard<std::mutex> lock(channel_mutex_);
++    return cJSON_IsString(session_id) && !last_session_id_.empty() && last_session_id_ == session_id->valuestring &&
++           last_session_id_ != session_id_;
++}
++
+ void MqttProtocol::CloseAudioChannel(bool send_goodbye) {
+     std::shared_ptr<Udp> udp;
+     {
+@@ -280,7 +292,11 @@
+     }
+ 
+     error_occurred_ = false;
+-    session_id_ = "";
++    {
++        std::lock_guard<std::mutex> lock(channel_mutex_);
++        last_session_id_ = session_id_;
++        session_id_ = "";
++    }
+     xEventGroupClearBits(event_group_handle_, MQTT_PROTOCOL_SERVER_HELLO_EVENT);
+ 
+     auto message = GetHelloMessage();
+@@ -299,7 +315,10 @@
+ 
+     auto network = Board::GetInstance().GetNetwork();
+     auto udp = network->CreateUdp(2);
+-    udp->OnMessage([this](const std::string& data) {
++    udp->OnMessage([this, first = true](const std::string& data) mutable {
++        if (std::exchange(first, false)) {
++            vTaskPrioritySet(nullptr, 4);  // Boop: as in websocket_protocol.cc
++        }
+         /*
+          * UDP Encrypted OPUS Packet Format:
+          * |type 1u|flags 1u|payload_len 2u|ssrc 4u|timestamp 4u|sequence 4u|
+--- a/xiaozhi-esp32/main/protocols/mqtt_protocol.h
++++ b/xiaozhi-esp32/main/protocols/mqtt_protocol.h
+@@ -52,6 +52,7 @@
+     std::shared_ptr<Udp> udp_;
+     psa_key_id_t aes_key_id_ = PSA_KEY_ID_NULL;
+     std::string aes_nonce_;
++    std::string last_session_id_;  // Boop: of the talk before this one. channel_mutex_
+     std::string udp_server_;
+     int udp_port_;
+     uint32_t local_sequence_;
+@@ -60,6 +61,7 @@
+ 
+     bool StartMqttClient(bool report_error=false);
+     void ParseServerHello(const cJSON* root);
++    bool IsLate(const cJSON* root);  // Boop: it belongs to the talk before this one
+     bool DecodeHexString(const std::string& hex_string, std::string& decoded);
+     bool CryptAesCtr(const uint8_t* input, size_t input_size, const uint8_t* nonce, uint8_t* output);
+ 
+--- a/xiaozhi-esp32/main/protocols/protocol.h
++++ b/xiaozhi-esp32/main/protocols/protocol.h
+@@ -6,8 +6,10 @@
+ #endif
+ 
+ #include <cJSON.h>
++#include <esp_heap_caps.h>
+ #include <chrono>
+ #include <functional>
++#include <new>
+ #include <string>
+ #include <vector>
+ 
+@@ -17,11 +19,24 @@
+     uint32_t timestamp = 0;
+     uint32_t playback_id = 0;
+     uint32_t media_position_ms = 0;
++    // Boop: its place in the row; so many milliseconds before it never came and shall be bridged; a piece of his voice; the
++    // first one of a sentence
++    uint32_t number = 0;
++    int gone = 0;
++    bool answer = false, opens = false;
++    bool soft = false;  // half as loud
+ #ifdef CONFIG_STACKCHAN_AI_AUDIO_METRICS
+     uint32_t missing_before = UINT32_MAX;  // WebSocket has no sequence field.
+     uint32_t reply_id = 0;                 // Assigned only to incoming TTS audio.
+ #endif
+     std::vector<uint8_t> payload;
++
++    // Boop: up to 130 of them wait at the same time, just when the keys for the line need the small memory. So they lie in the big one
++    static void* operator new(size_t size) {
++        void* p = heap_caps_malloc(size, MALLOC_CAP_SPIRAM);
++        return p ? p : ::operator new(size);
++    }
++    static void operator delete(void* p) { heap_caps_free(p); }
+ };
+ 
+ struct BinaryProtocol2 {
+--- a/xiaozhi-esp32/main/protocols/websocket_protocol.cc
++++ b/xiaozhi-esp32/main/protocols/websocket_protocol.cc
+@@ -8,6 +8,7 @@
+ #include <arpa/inet.h>
+ #include <cJSON.h>
+ #include <cstring>
++#include <utility>
+ #include "assets/lang_config.h"
+ 
+ #define TAG "WS"
+@@ -105,7 +106,10 @@
+     websocket_->SetHeader("Device-Id", SystemInfo::GetMacAddress().c_str());
+     websocket_->SetHeader("Client-Id", Board::GetInstance().GetUuid().c_str());
+ 
+-    websocket_->OnData([this](const char* data, size_t len, bool binary) {
++    websocket_->OnData([this, first = true](const char* data, size_t len, bool binary) mutable {
++        if (std::exchange(first, false)) {
++            vTaskPrioritySet(nullptr, 4);  // Boop: or his voice waits for the pictures. This task only carries, it never works for long
++        }
+         if (binary) {
+             if (on_incoming_audio_ != nullptr) {
+                 if (version_ == 2) {

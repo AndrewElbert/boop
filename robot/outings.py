@@ -1,4 +1,4 @@
-"""outings.py - "what's going on this weekend?", "any karaoke on Friday?", "what's there for New Year's Eve?"
+"""outings.py - "what's on this weekend?", "any karaoke on Friday?"
 
   Outings(settings).find(now, when, what, near)   -> the best picks, for the robot and for the phone page
 
@@ -26,6 +26,7 @@ import web
 import words
 from clock import parse_when
 
+ABOUT = dt.timedelta(minutes=75)                                # two lists seldom name the same minute for one evening
 CONNECTOR = "https://mcp.nycfunevents.com/mcp"
 SHOWS = "https://bostonshows.org/events.json"
 BIG = json.loads((Path(__file__).resolve().parent / "content" / "big_days.json").read_text("utf-8"))
@@ -180,7 +181,8 @@ def clean(title, venue=""):
     text = re.sub(r"\bw/ ?", "with ", AGE.sub(" ", text))
     text = re.sub(r"^\d{1,2}(:\d\d)? ?[ap]m\b[:\s-]+(?=\S{3})", "", text, flags=re.IGNORECASE)
     text = re.sub(r"^.{2,40}? presents?\b[:\s-]*(?=\S{3})", "", text, flags=re.IGNORECASE)
-    text = re.sub(r"^%s\s*:\s*(?=\S{3})" % re.escape(venue.strip()), "", text, flags=re.IGNORECASE) if len(venue.strip()) > 3 else text
+    if len(venue.strip()) > 3 and text.lower().startswith(venue.strip().lower()):          # a pattern of its own for each venue costs more than all the rest here
+        text = re.sub(r"^%s\s*:\s*(?=\S{3})" % re.escape(venue.strip()), "", text, flags=re.IGNORECASE)
     parts = [p.strip(" -:,") for p in re.split(r"\s*\|\s*|\s[\u2013\u2014-]\s|(?<=[a-z])-\s", text) if p.strip(" -:,")]
     if parts:
         text = parts[0] if len(parts[0]) >= 17 or len(parts) == 1 else "%s, %s" % (parts[0], parts[1])
@@ -245,21 +247,27 @@ def row(kind, title, venue, start, near, cost, free, link, source, ages="", addr
             "far": bool(address) and not NEAR & {p.strip().lower() for p in re.sub(r"\b(MA|Massachusetts|USA|United States)\b|\d{5}", " ", address).split(",")} and near.lower() not in NEAR}
 
 
+def told_by(r):
+    """The words that tell an event from others -> (of its place, of its title). The row remembers them: it is compared with hundreds."""
+    if "words" not in r:
+        r["words"] = [set(re.findall(r"[a-z0-9]{3,}", r[k].lower().replace("'", "").replace("\u2019", ""))) - {"the", "cafe", "club", "bar", "lounge", "boston", "and", "music", "hall"} for k in ("venue", "title")]
+    return r["words"]
+
+
 def same(a, b):
     """Two listings of one event: the same place, about the same time, and a word in common."""
-    if abs((a["start"] - b["start"]).total_seconds()) > 4500:
+    if not -ABOUT <= a["start"] - b["start"] <= ABOUT:
         return False
-    bare = lambda t: set(re.findall(r"[a-z0-9]{3,}", t.lower().replace("'", "").replace("\u2019", ""))) - {"the", "cafe", "club", "bar", "lounge", "boston", "and", "music", "hall"}
-    if not bare(a["venue"]) & bare(b["venue"]):
+    (here, one), (there, two) = told_by(a), told_by(b)
+    if not here & there:
         return False
-    one, two = bare(a["title"]), bare(b["title"])
-    return bool({w for w in one & two if len(w) > 3}) or difflib.SequenceMatcher(None, a["title"].lower(), b["title"].lower()).ratio() > .55
+    return any(len(w) > 3 for w in one & two) or difflib.SequenceMatcher(None, a["title"].lower(), b["title"].lower()).ratio() > .55
 
 
 # ---------------------------------------------------------------- the two sources
 async def ask(tool, **given):
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": dict(given, city="boston")}}
-    raw = (await web.get(CONNECTOR, keep=900, seconds=7, body=body)).decode("utf-8", "replace")
+    raw = (await web.get(CONNECTOR, keep=900, seconds=7, body=body, old_ok=False)).decode("utf-8", "replace")
     try:
         if not raw.lstrip().startswith("{"):                       # the same answer as a stream of events
             raw = "".join(l[5:] for l in raw.splitlines() if l.startswith("data:"))
@@ -301,17 +309,33 @@ async def wicked(first, last, questions, extra, center=None):
     return rows, many, middle
 
 
+_book = [b"", {}]                                                  # the list of concerts as it came, and read
+
+
+async def book():
+    """All of them. The list is renewed once a day, so half a day old is new enough. It has 900 kB, and reading that takes 15 ms: once for each copy is enough."""
+    raw = await web.get(SHOWS, keep=43200, seconds=9)
+    if raw is not _book[0]:
+        try:
+            _book[:] = raw, json.loads(raw)
+        except ValueError:
+            raise web.Trouble("The list of concerts sent something I can't read.") from None
+    return _book[1]
+
+
 async def shows(first, last, zone):
-    """The concerts of those days. The list is renewed once a day, so half a day old is new enough."""
-    data = await web.get_json(SHOWS, keep=43200, seconds=9)
-    venues, out = data.get("venues") or {}, []
+    """The concerts of those days."""
+    data = await book()
+    venues, begin, end, out = data.get("venues") or {}, first.isoformat(), last.isoformat(), []
     for e in data.get("events") or []:
         try:
-            if not first.isoformat() <= e["start"][:10] <= last.isoformat():
+            if not begin <= e["start"][:10] <= end:
                 continue
-            v = venues.get(e["venue"]) or {}
-            out.append(dict(row("music", e["title"], e["venue"], dt.datetime.fromisoformat(e["start"]).replace(tzinfo=zone), spot(v.get("neighborhood"), "", e.get("city")), e.get("price"), False, e.get("link"), "shows",
-                                e.get("ages") or "", v.get("address") or "", (v["lat"], v["lng"]) if v.get("lat") else None, bool(e.get("recurring")), e.get("genre") or ""), rank=20, miles=None, id=None))
+            if "row" not in e:                                     # made fit to say once, not at every question
+                v = venues.get(e["venue"]) or {}
+                e["row"] = dict(row("music", e["title"], e["venue"], dt.datetime.fromisoformat(e["start"]).replace(tzinfo=zone), spot(v.get("neighborhood"), "", e.get("city")), e.get("price"), False, e.get("link"), "shows",
+                                    e.get("ages") or "", v.get("address") or "", (v["lat"], v["lng"]) if v.get("lat") else None, bool(e.get("recurring")), e.get("genre") or ""), rank=20, miles=None, id=None)
+            out.append(dict(e["row"]))
         except (KeyError, TypeError, ValueError):
             continue
     return out
@@ -355,6 +379,12 @@ def tell(r, days=0, kinds=True):
                              "".join(", " + p for p in (r["spot"] if r["spot"].lower() not in r["venue"].lower() else "", r["price"], r["ages"] if r["ages"] != "all ages" else "all ages welcome") if p))
 
 
+def stop(at):
+    """The T stop next to a point -> (its name, minutes on foot), or None."""
+    near = mbta.nearest(at) if at else None
+    return (mbta.say(near[0]), nearby.walk(near[1])) if near else None
+
+
 class Outings:
     def __init__(self, settings, spots=None):
         self.spots = spots                                         # the must-try restaurant, it belongs to every weekend
@@ -368,10 +398,11 @@ class Outings:
             day = re.search(r"\b((this|next|coming) )*(tonight|today|tomorrow|weekend|(mon|tues|wednes|thurs|fri|satur|sun)day|new year'?s'? eve|nye|halloween)( night| evening)?\b", said)
             when = day.group(0) if day else ""
         try:                                                       # "what's at House of Blues?" is about a place, not about house or blues
-            halls = [re.sub(r"^the ", "", v.lower()) for v in (await web.get_json(SHOWS, keep=43200, seconds=9)).get("venues") or {}]
+            halls = [re.sub(r"^the ", "", v.lower()) for v in (await book()).get("venues") or {}]
         except web.Trouble:
             halls = []
-        hall = max((v for v in halls if len(v) > 4 and re.search(r"\b%s\b" % re.escape(v), said + " | " + near.lower())), key=len, default="")
+        heard = said + " | " + near.lower()
+        hall = max((v for v in halls if len(v) > 4 and v in heard and re.search(r"\b%s\b" % re.escape(v), heard)), key=len, default="")
         if hall:
             said, near = "", ""
         elif name:
@@ -416,8 +447,11 @@ class Outings:
         f = await self.wish(now, when, what, near, name)
         first, last, extra, style, rest, center = f["first"], f["last"], f["extra"], f["style"], f["rest"], f["center"]
         music = not f["kinds"] or style or {"live music", "parties", "bars"} & set(f["names"])
-        got, concerts = await asyncio.gather(wicked(first, min(last, first + dt.timedelta(days=13)), f["questions"], extra, center), shows(first, last, now.tzinfo) if music else asyncio.sleep(0, []), return_exceptions=True)
-        for x in (got, concerts):
+        asked = "children" if "things for children" in f["names"] else "no movies" if f["kinds"] and "movies" not in f["names"] else bool(f["kinds"] or style or rest)
+        wide = not asked and not center and not extra.get("max_price") and not extra.get("free_only") and first < last
+        got, concerts, party = await asyncio.gather(wicked(first, min(last, first + dt.timedelta(days=13)), f["questions"], extra, center), shows(first, last, now.tzinfo) if music else asyncio.sleep(0, []),
+                                                    self._party_day(now, first, last) if wide else asyncio.sleep(0, ("", [])), return_exceptions=True)
+        for x in (got, concerts, party):
             if isinstance(x, BaseException) and not isinstance(x, web.Trouble):
                 raise x
         if isinstance(got, web.Trouble) and (isinstance(concerts, web.Trouble) or not music):
@@ -445,7 +479,6 @@ class Outings:
                 and not (eve.search(r["raw"]) and (r["start"].month, r["start"].day) not in ((12, 31), (12, 30)))]
         if style and not f["kinds"]:
             rows = [r for r in rows if r["hit"]]
-        asked = "children" if "things for children" in f["names"] else "no movies" if f["kinds"] and "movies" not in f["names"] else bool(f["kinds"] or style or rest)
         f["big"] = next((b for b in BIG if not center and "area" not in extra and not style and first <= dt.date.fromisoformat(b["day"]) <= last
                          and (not asked or re.search(b["say"], what.lower()) or "festivals and markets" in f["names"] and not rest)), None)
         if f["big"] and first < last:                              # more than one day: say which one it is
@@ -456,9 +489,7 @@ class Outings:
         if not rest:
             rows = [r for r in rows if r["score"] > (0 if asked else 1.2)] or [r for r in rows if r["score"] > -1.5]
         rows = choose(rows, mixed=not style and not rest and len(f["kinds"]) != 1)
-        f.update(rows=rows, told=0, asked=time.monotonic(), at=time.time(), many=many, sources=list(dict.fromkeys(r["source"] for r in rows[:15])) or ["wicked"], hint="", also=[])
-        if not asked and not center and not extra.get("max_price") and not extra.get("free_only") and first < last:
-            f["hint"], f["also"] = await self._party_day(now, first, last)
+        f.update(rows=rows, told=0, asked=time.monotonic(), at=time.time(), many=many, sources=list(dict.fromkeys(r["source"] for r in rows[:15])) or ["wicked"], hint=party[0], also=party[1])
         if not quiet and (rows or f["big"] or not self.last):      # "more" and "the second one" still mean the last list that had something in it
             self.last = f
         return f
@@ -562,8 +593,7 @@ class Outings:
         if not at and r["address"]:
             found = await web.get_json("https://nominatim.openstreetmap.org/search", {"q": re.sub(r"\s*\([^)]*\)", "", r["address"]) + ", Massachusetts", "format": "json", "limit": 1}, keep=86400 * 30, seconds=4)
             at = (float(found[0]["lat"]), float(found[0]["lon"])) if found else None
-        near = mbta.nearest(at) if at else None
-        return (mbta.say(near[0]), nearby.walk(near[1])) if near else None
+        return stop(at)
 
     async def _stop(self, r):
         found = await self.stop_of(r)

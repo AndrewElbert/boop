@@ -101,9 +101,9 @@ class Clock:
     def find(self, which):
         """The waiting reminders that match what somebody said."""
         which, all_of_them = str(which).lower(), self.waiting()
-        if re.search(r"\b(all|every|everything|them)\b", which):
-            return all_of_them
         kinds = [i for i in all_of_them if re.search(r"\b%ss?\b" % i["kind"], which)]
+        if re.search(r"\b(all|every|everything|them)\b", which):
+            return kinds if re.search(r"\b(timer|alarm|reminder)s?\b", which) else all_of_them      # "all my timers" leaves the alarm for the morning alone
         keys = {w.rstrip("s") for w in re.findall(r"[a-z]{3,}", which)} - {"the", "for", "reminder", "timer", "alarm", "about", "one", "that", "last", "next", "first", "minute", "please"}
         hits = [i for i in all_of_them if keys & {w.rstrip("s") for w in re.findall(r"[a-z]{3,}", i["what"].lower())}]
         if hits:

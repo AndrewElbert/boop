@@ -12,9 +12,8 @@ namespace boop {
 constexpr int WIDE_PX = 320, HIGH_PX = 240;
 
 // A Scene as a part of an LVGL screen. draw() only writes down what should be there, and tells LVGL which places look different now.
-// The pixels are painted when LVGL comes to fetch them, strip by strip. That is good for two things:
-//   - what nobody sees is never painted: under a pop-up, or gone again before the next picture
-//   - the pixels are in the slow outer memory, and a strip is still in the chip's cache when LVGL copies it
+// It is painted when LVGL makes a strip of the picture, and right into that strip: so what nobody sees costs nothing (under a pop-up, or gone again before
+// the next picture), and no pixel ever goes through the slow outer memory
 class Sketch {
 public:
     ~Sketch() { off(); }
@@ -22,21 +21,22 @@ public:
     void off();                                                         // call it before the parent goes away
     bool on() const { return obj_ != nullptr; }
     lv_obj_t* obj() const { return obj_; }
-    template <class F> void draw(Ink back, F&& f) { if (obj_) { desk().begin(w_, h_, back); f(desk()); keep(); } }
+    template <class F> void draw(Ink back, F&& f) { if (obj_) { Scene& s = *desk(); s.begin(w_, h_, back), f(s), keep(); } }
     static long painted;                                                // counters for the speed display
     static long looked;
     static int fullest;                                                 // how full the list of shapes was at most, in percent
+    static int most;                                                    // so many points are enough for one picture. What has moved by a pixel at the most can wait for the next one
+    int work = 0;                                                       // how much there is to paint in this picture, in points
 
 private:
-    static Scene& desk();                                               // one Scene to work on, for all sketches
+    static Scene*& desk();                                              // one Scene to work on, for all sketches
     void keep();
-    void paint(const lv_area_t& strip);
-    static constexpr int PLACES = 16;
+    void show(const Area& a);
+    void paint(lv_layer_t* strip);
+    static const lv_obj_class_t KIND;                                   // for LVGL: a thing of its own, that covers all of its place and has no style
     lv_obj_t* obj_ = nullptr;
-    uint16_t* px_ = nullptr;
-    Scene* scene_ = nullptr;                                            // what should be there
-    Area due_[PLACES];                                                  // and where the pixels are still old
-    int n_ = 0, w_ = 0, h_ = 0;
+    Scene* scene_ = nullptr;                                            // what is there
+    int w_ = 0, h_ = 0;
 };
 
 enum Side : uint8_t { LEFT, MIDDLE, RIGHT };
@@ -58,6 +58,7 @@ void setf(lv_obj_t* label, const char* format, ...) __attribute__((format(printf
 void tint_to(lv_obj_t* label, Ink c);
 void font_to(lv_obj_t* label, const lv_font_t& font);          // the same: LVGL would paint it anew for the font that it has already
 void show(lv_obj_t* o, bool on);
+void layer(lv_obj_t* o, bool on);                           // the same for lv_layer_top() and lv_layer_sys()
 Ink touched(Ink c);                                        // the color of a button while a finger is on it
 int width_of(const char* text, const lv_font_t& font);
 using Click = void (*)(void* self, int number);

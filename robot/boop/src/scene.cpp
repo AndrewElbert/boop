@@ -5,11 +5,12 @@
 #include <climits>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace boop {
 namespace {
 
-enum Kind : uint8_t { NOTHING, BOX, OVAL, CLOUD, RING, HEART, DROP, SPARK, MOON, LINE, SHAPE, EDGE, EYE };
+enum Kind : uint8_t { NOTHING, BOX, OVAL, CLOUD, RING, HEART, DROP, SPARK, MOON, LINE, SHAPE, EDGE, EYE, UNDER };
 
 inline float low(float a, float b) { return a < b ? a : b; }
 inline float high(float a, float b) { return a > b ? a : b; }
@@ -30,13 +31,16 @@ inline float root(float v) { return find_root(v).whole; }
 inline float per_root(float v) { return 2 * find_root(v).half; }
 inline float size(float x, float y) { return root(x * x + y * y); }
 inline float steady(float v) { return floorf(v * 8 + 0.5f) * 0.125f; }          // to an eighth of a pixel: slow movements need fewer repaints
-inline uint16_t pack(Ink c) { return uint16_t((c >> 8 & 0xF800) | (c >> 5 & 0x07E0) | (c >> 3 & 0x1F)); }
+bool turned;                                                                    // of the picture that is painted now, see scene.h
+inline uint16_t turn(uint32_t c) { return uint16_t(turned ? c << 8 | (c >> 8 & 255) : c); }
+inline uint16_t pack(Ink c) { return turn((c >> 8 & 0xF800) | (c >> 5 & 0x07E0) | (c >> 3 & 0x1F)); }
 
-inline uint16_t blend(uint16_t under, Ink over, uint32_t a)                     // a: 0 to 256. Red and blue go together through one multiplication
+inline uint16_t blend(uint16_t there, Ink over, uint32_t a)                     // a: 0 to 256. Red and blue go together through one multiplication
 {
+    const uint32_t under = turn(there);
     const uint32_t rb = ((under & 0xF800) << 5 | (under & 31)) * 33 >> 2 & 0xFF00FF, g = (under >> 5 & 63) * 65 >> 4;
     const uint32_t x = rb * (256 - a) + (over & 0xFF00FF) * a, y = g * (256 - a) + (over >> 8 & 255) * a;
-    return uint16_t((x >> 16 & 0xF800) | (y >> 5 & 0x07E0) | (x >> 11 & 31));
+    return turn((x >> 16 & 0xF800) | (y >> 5 & 0x07E0) | (x >> 11 & 31));
 }
 
 // n pixels in a row, all of them equally solid. Full ones go out in pairs. For the others a color is only mixed when there is another one beneath: under a cloud
@@ -200,13 +204,17 @@ struct Sides {
     int n = 0, here = 0, passed = 0;
     bool full = false;
 
-    template <class S> void make(const S& p, const Point* q, int count, bool closed, bool filled, float round)
+    template <class S> void make(const S& p, const Point* q, int count, bool closed, bool filled, float round, int y0, int y1)
     {
         n = 0, full = filled, r = round * p.s;
-        for (int i = 0; i < (closed ? count : count - 1) && n < MOST; i++) {
-            const auto put = [&p](const Point& c) { return Point{p.ox + (c.x * p.cs - c.y * p.sn) * p.s, p.oy + (c.x * p.sn + c.y * p.cs) * p.s}; };
-            Point a = put(q[i]), b = put(q[(i + 1) % count]);
+        const float above = float(y0) + 0.49f - r - EDGE_PX, below = float(y1) - 0.49f + r + EDGE_PX;
+        const auto put = [&p](const Point& c) { return Point{p.ox + (c.x * p.cs - c.y * p.sn) * p.s, p.oy + (c.x * p.sn + c.y * p.cs) * p.s}; };
+        const Point first = put(q[0]);
+        Point here = first;
+        for (int i = 1; i <= (closed ? count : count - 1) && n < MOST; i++) {
+            Point a = here, b = here = i < count ? put(q[i]) : first;
             if (b.y < a.y) { const Point c = a; a = b, b = c; }
+            if (b.y < above || a.y > below) continue;                           // none of the rows from y0 to y1 comes near it
             const float ex = b.x - a.x, ey = b.y - a.y, l = ex * ex + ey * ey, per = l > 1e-6f ? per_root(l) : 0, flat = ey > 1e-3f ? per_root(ey * ey) : 0;
             side[n++] = {a.x, a.y, ex, ey, per * per, per > 0 ? ex * per : 1, ex * flat, l * per * flat, b.y};
         }
@@ -236,12 +244,21 @@ struct Sides {
             a = {s, bound(*s, above, out, -1), bound(*s, above, out, 1), 0, 0};
             if (in > 0 && above > -in && below < in) a.in = bound(*s, above, in, -1), a.off = bound(*s, above, in, 1);
             if (!full || y < s->y || y >= s->foot) continue;                    // two sides that meet always agree on this, or the row would never end
-            const float c = s->x + above * s->slope;
-            int i = crosses++;
-            for (; i > 0 && cross[i - 1] > c; i--) cross[i] = cross[i - 1];
-            cross[i] = c;
+            into(crosses++, s->x + above * s->slope);
         }
         cross[crosses] = FAR;
+    }
+    void meet(float to)                                                         // only the places where the row goes in and out
+    {
+        y = to, passed = 0;
+        int crosses = 0;
+        for (const Side *s = side, *end = side + n; s < end; s++) if (y >= s->y && y < s->foot) into(crosses++, s->x + (y - s->y) * s->slope);
+        cross[crosses] = FAR;
+    }
+    void into(int i, float c)                                                   // from left to right
+    {
+        for (; i > 0 && cross[i - 1] > c; i--) cross[i] = cross[i - 1];
+        cross[i] = c;
     }
     float operator()(float x)
     {
@@ -271,13 +288,27 @@ struct Sides {
     }
 };
 
+// A shape with corners whose border lies under a line: nobody sees where exactly it ends. So a row is inside from one side to the next, and that is all
+struct Under {
+    Sides& s;
+    void row(float y) { s.meet(y); }
+    float operator()(float x)
+    {
+        while (x > s.cross[s.passed]) s.passed++;
+        return s.passed & 1 ? x - s.cross[s.passed] - EDGE_PX : s.cross[s.passed] - x + EDGE_PX;
+    }
+    float look(float x) { return (*this)(x); }
+};
+
 // A shape that another one cuts off. The way to that one changes by no more than one goes, so a look at it is good for many pixels.
+template <class C> constexpr float LATER = 1;                                    // how much nearer its edge can be one row later
+template <> constexpr float LATER<Under> = FAR;
 template <class D, class C> struct Cut {
     D& shape;
     C& cutter;
     float more, x = 0, was = FAR;
     Cut(D& d, C& c, float m) : shape(d), cutter(c), more(m) {}
-    void row(float y) { shape.row(y), cutter.row(y), was += 1; }
+    void row(float y) { shape.row(y), cutter.row(y), was += LATER<C>; }
     float operator()(float px)
     {
         const float d = shape(px);
@@ -288,6 +319,7 @@ template <class D, class C> struct Cut {
 };
 
 Sides sides, cutter;                                                            // the shape that is painted now, and the one that cuts it off. Too big for the stack
+int cuts;                                                                       // the number of that one: mostly it cuts off more than one, and is made only once for a strip
 
 }  // namespace
 
@@ -302,7 +334,7 @@ Area Area::with(const Area& o) const
 {
     if (empty()) return o;
     if (o.empty()) return *this;
-    return {x0 < o.x0 ? x0 : o.x0, y0 < o.y0 ? y0 : o.y0, x1 > o.x1 ? x1 : o.x1, y1 > o.y1 ? y1 : o.y1};
+    return {x0 < o.x0 ? x0 : o.x0, y0 < o.y0 ? y0 : o.y0, x1 > o.x1 ? x1 : o.x1, y1 > o.y1 ? y1 : o.y1, late > o.late ? late : o.late};
 }
 
 Area Area::cut(const Area& o) const { return {x0 > o.x0 ? x0 : o.x0, y0 > o.y0 ? y0 : o.y0, x1 < o.x1 ? x1 : o.x1, y1 < o.y1 ? y1 : o.y1}; }
@@ -318,17 +350,18 @@ void Scene::place(float x, float y, float scale, float turn) { ox_ = steady(x), 
 
 void Scene::skip(int n)
 {
-    for (; n > 0 && n_ < SHAPES; n--) memset(&list_[n_++], 0, sizeof(Shape));
+    for (; n > 0 && n_ < SHAPES; n--) kind_[n_++] = NOTHING;
 }
 
 int Scene::add(uint8_t kind, Ink ink, int inside, float l, float t, float r, float b, const float* a, int na, const Point* p, int n)
 {
     if (n_ >= SHAPES || np_ + n > POINTS) return -1;
-    Shape& s = list_[n_];
-    memset(&s, 0, sizeof s);
+    kind_[n_] = NOTHING;
     int alpha = int(fade_ * 256 + 0.5f);
     if (alpha <= 2 || r <= l || b <= t || !(s_ > 0.001f)) return n_++;          // nothing to see, but it keeps its number
-    s.kind = kind, s.inside = int16_t(inside), s.alpha = uint8_t(alpha > 255 ? 255 : alpha), s.ink = s.ink2 = ink;
+    Shape& s = list_[n_];
+    memset(&s, 0, sizeof s);
+    s.inside = int16_t(inside), s.alpha = int16_t(alpha > 255 ? 255 : alpha), s.ink = s.ink2 = ink;
     s.ox = ox_, s.oy = oy_, s.s = s_, s.sn = sn_, s.cs = cs_;
     for (int i = 0; i < na; i++) s.a[i] = a[i];
     s.first = int16_t(np_), s.count = int16_t(n);
@@ -347,9 +380,9 @@ int Scene::add(uint8_t kind, Ink ink, int inside, float l, float t, float r, flo
         x0 = low(x0, u), x1 = high(x1, u), y0 = low(y0, v), y1 = high(y1, v);
     }
     Area area = Area{int(floorf(x0 - 1)), int(floorf(y0 - 1)), int(ceilf(x1 + 1)), int(ceilf(y1 + 1))}.cut({0, 0, w_, h_});
-    if (inside >= 0 && inside < n_) area = area.cut({list_[inside].x0, list_[inside].y0, list_[inside].x1, list_[inside].y1});
+    if (inside >= 0 && inside < n_) area = area.cut(kind_[inside] ? Area{reach_[inside].x0, reach_[inside].y0, reach_[inside].x1, reach_[inside].y1} : Area{});
     if (area.empty()) area = {};
-    s.x0 = int16_t(area.x0), s.y0 = int16_t(area.y0), s.x1 = int16_t(area.x1), s.y1 = int16_t(area.y1);
+    kind_[n_] = kind, reach_[n_] = {int16_t(area.x0), int16_t(area.y0), int16_t(area.x1), int16_t(area.y1)};
     return n_++;
 }
 
@@ -427,7 +460,14 @@ int Scene::shape(const Point* p, int n, float round, Ink ink, int inside)
 int Scene::edge(const Point* p, int n, float width, Ink ink)
 {
     int i = line(p, n, width, ink);
-    if (i >= 0 && list_[i].kind) list_[i].kind = EDGE;
+    if (i >= 0 && kind_[i]) kind_[i] = EDGE;
+    return i;
+}
+
+int Scene::under(const Point* p, int n, float width, Ink ink)
+{
+    const int i = shape(p, n, 1, ink);
+    if (i >= 0 && kind_[i] && fade_ >= 1 && (width * 0.5f - 1) * s_ > 2 * EDGE_PX) kind_[i] = UNDER;          // a small line would not cover it
     return i;
 }
 
@@ -437,7 +477,7 @@ int Scene::eye(const Eye& e, Ink ink, Ink below, Ink rim, float width)
     float a[] = {steady(e.x), steady(e.y), steady(hw), steady(hh), low(e.round, low(hw, hh)), steady(e.bend), steady(e.top), e.slope, steady(e.low), 1 / root(1 + steep * steep), steady(width)};
     const float out = width * 1.25f;
     int i = add(EYE, ink, -1, e.x - hw - out, e.y - hh - b * 0.5f - out, e.x + hw + out, e.y + hh + b * 0.5f + out, a, 11);
-    if (i >= 0 && list_[i].kind) list_[i].ink2 = below, list_[i].ink3 = rim;
+    if (i >= 0 && kind_[i]) list_[i].ink2 = below, list_[i].ink3 = rim;
     return i;
 }
 
@@ -469,34 +509,87 @@ int Scene::text(float x, float y, const char* mark, float size, Ink ink, int ins
 }
 
 // ---------------------------------------------------------------- what is different now
-void Scene::copy(const Scene& o)
+static int join(Area* list, int n, const Area& a, int least)                     // the one that becomes one with this area where that is not much more to paint, or -1
 {
-    n_ = o.n_, np_ = o.np_, w_ = o.w_, h_ = o.h_, back_ = o.back_;
-    memcpy(list_, o.list_, sizeof(Shape) * size_t(n_)), memcpy(points_, o.points_, sizeof(Point) * size_t(np_));
+    int best = -1;
+    for (int i = 0; i < n; i++) {
+        const int more = a.with(list[i]).size() - a.size() - list[i].size();
+        if (more < least) least = more, best = i;
+    }
+    return best;
 }
 
-int Scene::changed(const Scene& before, Area* out) const
+static void put(Area* list, int& n, Area a)
 {
+    if (a.empty()) return;
+    for (int i; (i = join(list, n, a, n < Scene::AREAS ? 400 : INT_MAX)) >= 0;) a = a.with(list[i]), list[i] = list[--n];
+    list[n++] = a;
+}
+
+// The same thing as before, and no part of it further away than about a pixel? A ring, a heart, a drop and a star have sines among their numbers, not only places: so
+// they never count as near. Two numbers of an eye are no places either, they tell how steep its lids are. What waits already may not fall behind any more
+bool Scene::near(int i, const Scene& before) const
+{
+    const Shape &a = list_[i], &b = before.list_[i];
+    const uint8_t kind = kind_[i];
+    const float pixel = b.late ? 0.51f : 1.01f;
+    const auto far = [pixel](float u, float v, float most = 0) { return fabsf(u - v) > (most > 0 ? most : pixel); };
+    if (kind != before.kind_[i] || kind == RING || kind == HEART || kind == DROP || kind == SPARK) return false;
+    if (a.ink != b.ink || a.ink2 != b.ink2 || a.ink3 != b.ink3 || a.inside != b.inside || a.count != b.count || abs(a.alpha - b.alpha) > 16) return false;
+    if (far(a.ox, b.ox) || far(a.oy, b.oy) || far(a.s, b.s, 0.005f) || far(a.sn, b.sn, 0.005f)) return false;
+    for (int j = 0; j < 11; j++) if (far(a.a[j], b.a[j], kind == EYE && (j == 7 || j == 9) ? 0.02f : 0)) return false;
+    const Point *p = points_ + a.first, *q = before.points_ + b.first;
+    for (int j = 0; j < a.count; j++) if (far(p[j].x, q[j].x) || far(p[j].y, q[j].y)) return false;
+    return true;
+}
+
+void Scene::stay(int i, const Scene& before)
+{
+    const int16_t first = list_[i].first;
+    list_[i] = before.list_[i], reach_[i] = before.reach_[i];
+    memcpy(points_ + first, before.points_ + list_[i].first, size_t(list_[i].count) * sizeof(Point));
+    list_[i].first = first, list_[i].late++;
+}
+
+// All that moves in one picture can be too much for it: the face breathes, by half a pixel, and with it the blanket and the bubble. A chip that paints for 100 ms shows
+// no blink and answers no finger. So what has moved by no more than a pixel waits for its turn when there is much to do. Nobody sees which half of a face was half a pixel
+// ahead for 50 ms. But an eye with a cut in it, half of it at its new place already because its cheek was painted, that can be seen. So who waits stays in the list where it
+// was, and whatever is painted in the meantime shows it there. What lies in each other goes together: an eye, its pupil and the light in it
+int Scene::changed(const Scene& before, Area* out, int most)
+{
+    constexpr int PATIENCE = 8;                                                 // in pictures, about half a second
     if (before.back_ != back_ || before.w_ != w_ || before.h_ != h_ || !before.n_) return out[0] = {0, 0, w_, h_}, 1;
-    int m = 0;
-    auto put = [&](Area a) {
-        if (a.empty()) return;
-        for (int best = 0; best >= 0;) {                                        // two areas become one where that is not much more to paint, or where there are too many of them
-            best = -1;
-            for (int i = 0, least = m < AREAS ? 400 : INT_MAX; i < m; i++) {
-                const int more = a.with(out[i]).size() - a.size() - out[i].size();
-                if (more < least) least = more, best = i;
-            }
-            if (best >= 0) a = a.with(out[best]), out[best] = out[--m];
-        }
-        out[m++] = a;
-    };
-    int n = n_ > before.n_ ? n_ : before.n_;
+    Area soon[AREAS];                                                           // the places of those that may wait
+    uint8_t who[SHAPES];
+    int m = 0, waits = 0, all = 0;
+    const int n = n_ > before.n_ ? n_ : before.n_;
     for (int i = 0; i < n; i++) {
-        const Shape *a = i < n_ ? &list_[i] : nullptr, *b = i < before.n_ ? &before.list_[i] : nullptr;
-        if (a && b && !memcmp(a, b, offsetof(Shape, first))) continue;
-        if (a && a->kind) put({a->x0, a->y0, a->x1, a->y1});
-        if (b && b->kind) put({b->x0, b->y0, b->x1, b->y1});
+        const uint8_t is = i < n_ ? kind_[i] : 0, was = i < before.n_ ? before.kind_[i] : 0;
+        const Reach &a = reach_[i], &b = before.reach_[i];
+        if (is == was && (!is || (!memcmp(&a, &b, sizeof a) && !memcmp(&list_[i], &before.list_[i], offsetof(Shape, first))))) continue;
+        const Area here = is ? Area{a.x0, a.y0, a.x1, a.y1} : Area{}, there = was ? Area{b.x0, b.y0, b.x1, b.y1} : Area{};
+        if (!is || !was || !near(i, before)) { put(out, m, here), put(out, m, there); continue; }
+        Area both = here.with(there);
+        both.late = before.list_[i].late, put(soon, waits, both), who[all++] = uint8_t(i);
+    }
+    for (int i = 0; i < waits;) {                                               // it lies where something is painted anyway
+        const Area a = soon[i];
+        if (join(out, m, a, 400) < 0) i++; else soon[i] = soon[--waits], put(out, m, a);
+    }
+    int work = 0;
+    for (int i = 0; i < m; i++) work += out[i].size() + EACH;
+    for (int i = 1; i < waits; i++) if (soon[i].late > soon[0].late) std::swap(soon[0], soon[i]);
+    for (int i = 0; i < waits; i++) {                                           // who waits longest comes first. It goes when nothing else does, however big it is, and when its patience is over
+        const int more = soon[i].size() + EACH;
+        if (work + more <= most || (!i && (!work || soon[i].late >= PATIENCE))) work += more, put(out, m, soon[i]);
+    }
+    for (int k = 0; k < all; k++) {
+        const int i = who[k];
+        const Reach &a = reach_[i], &b = before.reach_[i];
+        const Area both = Area{a.x0, a.y0, a.x1, a.y1}.with({b.x0, b.y0, b.x1, b.y1});
+        bool goes = both.empty();
+        for (int j = 0; j < m && !goes; j++) goes = out[j].with(both).size() == out[j].size();              // all of it lies in there
+        if (!goes) stay(i, before);
     }
     return m;
 }
@@ -510,7 +603,7 @@ template <class D> [[gnu::noinline]] int Scene::run(Picture& pic, const Shape& s
     const int step = soft > 48 ? 4 : soft > 16 ? 2 : 1;
     int looked = 0;
     for (int y = a.y0; y < a.y1; y++) {
-        uint16_t* row = pic.px + y * pic.w;
+        uint16_t* row = pic.row(y);
         at.row(float(y) + 0.5f);
         for (int x = a.x0; x < a.x1;) {
             const int first = x & -step;
@@ -525,66 +618,124 @@ template <class D> [[gnu::noinline]] int Scene::run(Picture& pic, const Shape& s
 }
 
 // An eye: the white, lighter or darker from top to bottom, and an outline around it that is a little thicker at the top
-int Scene::eyeball(Picture& pic, const Shape& s, Area a) const
+int Scene::eyeball(Picture& pic, const Shape& s, const Reach& all, Area a) const
 {
     Any<Eyeball> at(s);
+    const Eyeball& e = at.shape;
     const int full = s.alpha + (s.alpha >> 7);
-    const float per = float(full), thick = (s.a[10] > 0.2f ? s.a[10] : 0) * s.s, middle = s.a[1], half = 0.25f / s.a[3], down = 1 / float(s.y1 - s.y0);
-    int looked = 0;
+    const float per = float(full), thick = (s.a[10] > 0.2f ? s.a[10] : 0) * s.s, middle = s.a[1], half = 0.25f / s.a[3], down = 1 / float(all.y1 - all.y0), air = EDGE_PX / s.s;
+    at.row(0);
+    const float under = e.top + high((at.u + at.cs * float(a.x0) - e.x) * e.slope, (at.u + at.cs * float(a.x1) - e.x) * e.slope);          // the lower end of the upper lid
+    const bool upright = s.sn == 0 && e.bend == 0 && e.round > air;
+    int looked = 0, left = a.x0, right = a.x0, wider = 0;                       // where the row above began, and where its white was over; how much farther to the left that was than in the row before
     for (int y = a.y0; y < a.y1; y++) {
-        uint16_t* row = pic.px + y * pic.w;
-        const Ink white = mix(s.ink, s.ink2, float(y - s.y0) * down);
+        uint16_t* row = pic.row(y);
+        const Ink white = mix(s.ink, s.ink2, float(y - all.y0) * down);
         at.row(float(y) + 0.5f);
-        const bool plain = s.a[5] == 0 && high(at.v - at.sn * float(a.x0), at.v - at.sn * float(a.x1)) < middle + s.a[8];      // no dent on this row: not bent, and above the lower lid
+        const float lid = s.a[5] == 0 ? middle + s.a[8] - high(at.v - at.sn * float(a.x0), at.v - at.sn * float(a.x1)) : -FAR;
+        const bool plain = lid > 0, solid = lid > air;                          // plain: no dent on this row, it is not bent and above the lower lid. solid: and no gap in the white
+        const float v = at.v - e.y;
+        if (upright && solid && (under - v) * e.lid < -air) {
+            // No lid touches this row, and it is not turned. That is how most of them are. Then a few roots say how far from its middle the outline and the white begin, and
+            // where they are solid: only the points between are left to ask
+            const float corner = fabsf(v) - e.hh + e.round, rim = thick * (1 - hold(v * half, -0.25f, 0.25f)), mid = (e.x - at.u) * s.s, flat = (e.hw - e.round) * s.s;
+            const auto wide = [&](float d) {
+                const float r = e.round + d / s.s;
+                return corner <= 0 ? flat + r * s.s : r > corner ? flat + root(r * r - corner * corner) * s.s : -FAR;
+            };
+            const float begins = wide(rim + EDGE_PX) + 0.01f, dark = wide(rim - EDGE_PX) - 0.01f, ends = wide(EDGE_PX) + 0.01f, light = wide(-EDGE_PX) - 0.01f;
+            for (int x = int(high(ceilf(mid - begins - 0.5f), float(a.x0))); x < a.x1;) {
+                const float px = float(x) + 0.5f, off = px - mid, far = fabsf(off);
+                if (off > begins) break;
+                const float same = far < light ? light : far > ends && far < dark ? off < 0 && ends > 0 ? -ends : dark : far < flat ? flat : off;         // up to here the row looks like this
+                const int n = least(int(same - off) + 1, a.x1 - x);
+                if (far < light) fill(row + x, n, white, full);
+                else if (far > ends && far < dark) fill(row + x, n, s.ink3, full);
+                else {
+                    const float qx = fabsf(at.u + at.cs * px - e.x) - e.hw + e.round, d = ((qx > 0 && corner > 0 ? size(qx, corner) : high(qx, corner)) - e.round) * e.fit * s.s, out = d - rim;
+                    if (thick > 0 && d > -EDGE_PX && out < EDGE_PX) fill(row + x, n, s.ink3, out > -EDGE_PX ? int((EDGE_PX - out) * per) : full);
+                    if (d < EDGE_PX) fill(row + x, n, white, d > -EDGE_PX ? int((EDGE_PX - d) * per) : full);
+                    looked++;
+                }
+                x += n;
+            }
+            left = right = a.x0, wider = 0;
+            continue;
+        }
+        // A plain row begins and ends nearly where the one above did. So the first look is just beside that place: if the eye is not there yet, it is not farther to the left either
+        const int beside = left - 3 - wider;
+        bool guess = plain && beside > a.x0;
+        int first = a.x1;
         float was = FAR;
-        for (int x = a.x0; x < a.x1;) {
+        for (int x = guess ? beside : a.x0; x < a.x1;) {
             const float px = float(x) + 0.5f, d = at(px), out = d - thick * (1 - hold((at.v - at.sn * px - middle) * half, -0.25f, 0.25f));       // to the edge of the white, and of the outline
             looked++;
+            if (guess && (out < EDGE_PX || out > was + 0.01f)) {                // the guess was wrong
+                if (was == FAR || out > was + 0.01f) { guess = false, was = FAR, x = a.x0; continue; }
+                guess = false;
+            }
             if (out >= EDGE_PX) {
                 if (plain && out > was + 0.01f) break;                          // it gets farther away again: nothing more comes
-                x += int(out - EDGE_PX) + 1;
-            } else if (d <= -EDGE_PX || (d >= EDGE_PX && out <= -EDGE_PX)) {      // surely white, or surely outline
-                const int n = least(int((d < 0 ? -d : low(d, -out)) - EDGE_PX) + 1, a.x1 - x);
-                fill(row + x, n, d < 0 ? white : s.ink3, full), x += n;
+                x += int(out - EDGE_PX) + 1, was = out;
+                continue;
+            }
+            if (x < first) first = x;
+            was = out;
+            if (d <= -EDGE_PX) {                                                // surely white
+                int n = int(-d - EDGE_PX) + 1;
+                if (solid) for (int q = right - 1; q >= x + n;) {               // and so is everything up to the last place that is
+                    const float there = at(float(q) + 0.5f);
+                    looked++;
+                    if (there <= -EDGE_PX) n = q - x + int(-there - EDGE_PX) + 1; else q -= int(there + EDGE_PX) + 1;
+                }
+                n = least(n, a.x1 - x), fill(row + x, n, white, full), x += n, right = x;
+            } else if (d >= EDGE_PX && out <= -EDGE_PX) {                       // surely outline
+                const int n = least(int(low(d, -out) - EDGE_PX) + 1, a.x1 - x);
+                fill(row + x, n, s.ink3, full), x += n;
             } else {
                 if (thick > 0) row[x] = blend(row[x], s.ink3, out > -EDGE_PX ? int((EDGE_PX - out) * per) : full);
                 if (d < EDGE_PX) row[x] = blend(row[x], white, int((EDGE_PX - d) * per));
                 x++;
             }
-            was = out;
         }
+        wider = first < left ? left - first : 0, left = first < a.x1 ? first : a.x0;
     }
     return looked;
 }
 
-template <class D> int Scene::cutout(Picture& pic, const Shape& s, Area a, D& shape, float soft) const
+template <class D> int Scene::cutout(Picture& pic, const Shape& s, Area a, const Area& strip, D& shape, float soft) const
 {
     if (s.inside < 0) return run(pic, s, a, shape, soft);
     const Shape& e = list_[s.inside];
+    const uint8_t kind = kind_[s.inside];
     // where a shape is cut off by another one: a cloud has to be gone there, and a pupil reaches a bit under the rim, or a light seam stays
-    const float more = soft > 1 ? soft * 0.5f : e.kind == EYE && e.a[10] > 0 ? -0.6f : 0;
-    if (e.kind == EYE) { Any<Eyeball> c(e); Cut<D, Any<Eyeball>> both(shape, c, more); return run(pic, s, a, both, soft); }
-    if (e.kind == BOX) { Any<Box> c(e); Cut<D, Any<Box>> both(shape, c, more); return run(pic, s, a, both, soft); }
-    if (e.kind != SHAPE) return 0;
-    cutter.make(e, points_ + e.first, e.count, true, true, e.a[0]);
+    const float more = soft > 1 ? soft * 0.5f : kind == EYE && e.a[10] > 0 ? -0.6f : 0;
+    if (kind == EYE) { Any<Eyeball> c(e); Cut<D, Any<Eyeball>> both(shape, c, more); return run(pic, s, a, both, soft); }
+    if (kind == BOX) { Any<Box> c(e); Cut<D, Any<Box>> both(shape, c, more); return run(pic, s, a, both, soft); }
+    if (kind != SHAPE && kind != UNDER) return 0;
+    if (cuts != s.inside) cuts = s.inside, cutter.make(e, points_ + e.first, e.count, true, true, e.a[0], strip.y0, strip.y1);
+    if constexpr (requires { shape.thin; }) if (kind == UNDER) { Under u{cutter}; Cut<D, Under> both(shape, u, more); return run(pic, s, a, both, soft); }
     Cut<D, Sides> both(shape, cutter, more);
     return run(pic, s, a, both, soft);
 }
 
 int Scene::paint(Picture& pic, Area only) const
 {
-    only = only.cut({0, 0, pic.w, pic.h});
+    only = only.cut(pic.part).cut({0, 0, w_, h_});
     if (only.empty()) return 0;
-    for (int y = only.y0; y < only.y1; y++) fill(pic.px + y * pic.w + only.x0, only.x1 - only.x0, back_, 256);
+    turned = pic.turned, cuts = -1;
+    for (int y = only.y0; y < only.y1; y++) fill(pic.row(y) + only.x0, only.x1 - only.x0, back_, 256);
     int looked = 0;
     for (int i = 0; i < n_; i++) {
+        if (!kind_[i]) continue;
+        const Reach& r = reach_[i];
+        if (r.y0 >= only.y1 || r.y1 <= only.y0 || r.x0 >= only.x1 || r.x1 <= only.x0) continue;
+        const Area a = Area{r.x0, r.y0, r.x1, r.y1}.cut(only);
         const Shape& s = list_[i];
-        const Area a = Area{s.x0, s.y0, s.x1, s.y1}.cut(only);
-        if (!s.kind || a.empty()) continue;
         const float* v = s.a;
-        const auto corners = [&](const Point* p, int n, bool closed, bool full, float round) { sides.make(s, p, n, closed, full, round), looked += cutout(pic, s, a, sides, 1); };
+        const auto corners = [&](const Point* p, int n, bool closed, bool full, float round) { sides.make(s, p, n, closed, full, round, a.y0, a.y1), looked += cutout(pic, s, a, only, sides, 1); };
         const auto any = [&](auto shape) { looked += run(pic, s, a, shape, 1); };
-        switch (s.kind) {
+        switch (kind_[i]) {
             case BOX: {
                 const float w = v[2] - v[4], h = v[3] - v[4];
                 const Point p[] = {{v[0] - w, v[1] - h}, {v[0] + w, v[1] - h}, {v[0] + w, v[1] + h}, {v[0] - w, v[1] + h}};
@@ -604,13 +755,19 @@ int Scene::paint(Picture& pic, Area only) const
             case LINE: corners(points_ + s.first, s.count, false, false, v[0]); break;
             case EDGE: corners(points_ + s.first, s.count, true, false, v[0]); break;
             case SHAPE: corners(points_ + s.first, s.count, true, true, v[0]); break;
-            case OVAL: { Round<false> o(s); looked += cutout(pic, s, a, o, 1); break; }
-            case CLOUD: { Round<true> o(s); looked += cutout(pic, s, a, o, o.thin); break; }
-            case HEART: { Any<Heart> h(s); looked += cutout(pic, s, a, h, 1); break; }
+            case UNDER: {
+                cuts = i, cutter.make(s, points_ + s.first, s.count, true, true, 0, only.y0, only.y1);
+                Under u{cutter};
+                looked += run(pic, s, a, u, 1);
+                break;
+            }
+            case OVAL: { Round<false> o(s); looked += cutout(pic, s, a, only, o, 1); break; }
+            case CLOUD: { Round<true> o(s); looked += cutout(pic, s, a, only, o, o.thin); break; }
+            case HEART: { Any<Heart> h(s); looked += cutout(pic, s, a, only, h, 1); break; }
             case RING: any(Ring(s)); break;
             case DROP: any(Any<Drop>(s)); break;
             case MOON: any(Any<Moon>(s)); break;
-            case EYE: looked += eyeball(pic, s, a); break;
+            case EYE: looked += eyeball(pic, s, r, a); break;
             default: break;
         }
     }

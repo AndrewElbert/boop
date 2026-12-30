@@ -6,7 +6,7 @@
 namespace boop {
 namespace {
 inline float hold(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
-inline float toward(float now, float want, float seconds, float quick) { return now + (want - now) * (1 - expf(-seconds * quick)); }
+inline float toward(float now, float want, float seconds, float quick) { return now == want ? now : now + (want - now) * (1 - expf(-seconds * quick)); }
 }  // namespace
 
 float Life::any(float a, float b)                                               // a random number, the same row for the same seed
@@ -139,7 +139,15 @@ void Life::wake()
     awake_ = dark_ ? 14 : 0;                                                    // in the dark it dozes off again soon
     idle_in_ = any(16, 34);
     if (drowsy_ > 9) face.sweep();
-    if (drowsy_ > 0) drowsy_ = 0, face.kick(SIZE_L, 1.5f), face.kick(SIZE_R, 1.5f);
+    if (drowsy_ > 0 || naps()) drowsy_ = 0, face.kick(SIZE_L, 1.5f), face.kick(SIZE_R, 1.5f);
+    quiet_ = peek_ = 0;
+}
+
+void Life::hears()
+{
+    // One sound alone may come from the neighbors: it opens its eyes and looks who is there, and after two minutes it naps again. Somebody who is in the room is heard more than once
+    if (naps()) wake(), gaze_in_ = 0.5f, quiet_ = NAP - 120;
+    else quiet_ = fmaxf(0, quiet_ - 60);
 }
 
 void Life::music(Tune t)
@@ -166,6 +174,7 @@ Feeling Life::choose()
     if (drowsy_ > 9) return ASLEEP;
     if (drowsy_ > 2.6f) return SLEEPY;
     if (drowsy_ > 0) return YAWNING;
+    if (naps()) return quiet_ < NAP + 1.8f ? YAWNING : RELAXED;
     return NEUTRAL;
 }
 
@@ -216,6 +225,8 @@ void Life::step(float dt)
     if (turns_t_ > 0.6f) turns_ = 0;
     if (awake_ > 0) awake_ -= dt;
     else if (dark_ && mode_ == IDLE && !petted_ && !finger_ && !act_n_) drowsy_ += dt;
+    quiet_ = dark_ || mode_ != IDLE || petted_ || finger_ || music_ ? 0 : hold(quiet_ + dt, 0, NAP + 9);
+    if (peek_ > 0) peek_ -= dt;
 
     before_ = shows_;
     shows_ = choose();
@@ -231,7 +242,8 @@ void Life::step(float dt)
         const bool home = any(0, 1) < (mode_ == IDLE ? 0.45f : 0.7f);
         const float was = gaze_x_;
         gaze_x_ = home ? 0 : any(-reach, reach), gaze_y_ = home ? 0 : any(-reach, reach) * 0.6f;
-        gaze_in_ = mode_ == IDLE ? any(1.1f, 4.2f) : any(0.8f, 2.4f);
+        gaze_in_ = naps() ? any(25, 70) : mode_ == IDLE ? any(1.1f, 4.2f) : any(0.8f, 2.4f);
+        if (naps()) peek_ = 1.4f;                                               // now and then one eye looks whether everything is all right
         if (fabsf(gaze_x_ - was) > 0.5f && any(0, 1) < 0.5f && blink_t_ < 0) blink_t_ = 0, blinks_ = 1;       // eyes blink when they jump
     }
     if (finger_) {
@@ -240,6 +252,7 @@ void Life::step(float dt)
         if (finger_y_ > EYE_Y - 30 && finger_y_ < MOUTH_Y + 20) w[CROSS] += near * 0.9f;
         if (shows_ == NEUTRAL) w[SMILE] += 0.25f, w[BLUSH] += 0.15f;
     } else if (shows_ != THINKING && shows_ != EMBARRASSED) w[LOOK_X] += gaze_x_, w[LOOK_Y] += gaze_y_;
+    if (peek_ > 0 && shows_ == RELAXED) w[OPEN_R] = 0.6f, w[TOP_R] = 0.3f, w[BEND_R] = 0;
     if (shows_ == OUCH) w[hurt_] = 0.05f, w[TOP_L + hurt_] = 0;                 // the poked eye stays shut for a moment
     if (shows_ == WOOZY) w[SHIFT_X] = sinf(time_ * 5) * 7, w[ROLL] = sinf(time_ * 3.4f) * 0.07f;
     if (shows_ == LAUGHING || shows_ == FUNNY) w[SHIFT_Y] += sinf(since_ * 21) * 3.4f, w[OPEN] += sinf(since_ * 21) * 0.14f;
@@ -273,12 +286,12 @@ void Life::step(float dt)
     } else voice_ = toward(voice_, 0, dt, 15);
     face.talk = voice_ < 0.03f ? 0 : voice_ * 0.8f;
     for (int i = 0; i < 5; i++) {                                               // the five bars while it listens
-        const float wave = 0.24f + 0.16f * sinf(time_ * 5 - i * 1.1f), level = loud_ < 0 ? wave : wave * 0.5f + loud_ * (1 - 0.22f * fabsf(i - 2.f));
+        const float wave = mode_ == HEARING ? 0.24f + 0.16f * sinf(time_ * 5 - i * 1.1f) : 0, level = loud_ < 0 ? wave : wave * 0.5f + loud_ * (1 - 0.22f * fabsf(i - 2.f));
         bars_[i] = toward(bars_[i], mode_ == HEARING ? hold(level, 0.12f, 1) : 0, dt, 16);
     }
 
     // small things when nobody wants anything from it
-    if (mode_ == IDLE && !act_n_ && !petted_ && !finger_ && drowsy_ <= 0 && feeling_left_ <= 0 && (idle_in_ -= dt) <= 0) {
+    if (mode_ == IDLE && !act_n_ && !petted_ && !finger_ && drowsy_ <= 0 && !naps() && feeling_left_ <= 0 && (idle_in_ -= dt) <= 0) {
         idle_in_ = any(18, 45);
         switch (pick(dark_ ? 1 : 6)) {
             case 0: play({{HAPPY, 1.5f}}); break;
@@ -290,9 +303,11 @@ void Life::step(float dt)
         }
     }
 
-    // breathing, in half pixels, so that a face at rest costs almost nothing
+    // Breathing, in half pixels, so that a face at rest costs almost nothing. While he speaks or listens he holds his breath: nobody sees it beside a mouth that moves, but
+    // it was more than half of all that the chip painted then, and at that time it has to unpack his voice, too
     const bool sleeps = shows_ == ASLEEP;
-    const float air = sinf(time_ * (sleeps ? 1.3f : 1.9f));
+    if (voice_ < 0.03f && mode_ != HEARING) breath_ = fmodf(breath_ + dt * (sleeps || naps() ? 1.3f : 1.9f), 6.2831853f);
+    const float air = sinf(breath_);
     face.breath = floorf(air * (sleeps ? 2.4f : 1.6f) * 2 + 0.5f) * 0.5f;
     sleep.step(dt, sleeps, air, any(0, 1));
     if (sleeps && sleep.peeks()) w[OPEN_R] = 0.62f, w[TOP_R] = 0.3f, w[LOOK_X] = sleep.looks(), w[LOOK_Y] = 0.1f, w[OPEN] = 0.16f, w[WIDE] = 0.4f, w[SMILE] = 0;      // who was that?
@@ -330,22 +345,23 @@ void Life::dream(int n)                                                         
 
 Ink Life::glow() const
 {
-    const float wave = 0.6f + 0.4f * sinf(time_ * 4);
+    const auto wave = [this] { return 0.6f + 0.4f * sinf(time_ * 4); };
     switch (shows_) {
-        case LISTENING: return mix(0, tint::BLUE, 0.35f + 0.65f * hold(loud_ < 0 ? wave : loud_, 0, 1));
-        case THINKING: return mix(0, tint::VIOLET, wave);
-        case BLISS: case LOVING: case KISSY: return mix(0, tint::PINK, wave);
-        case ANGRY: case OUCH: return mix(0, tint::RED, wave);
-        case WOOZY: case SURPRISED: case SHOCKED: return mix(0, tint::YELLOW, wave);
+        case LISTENING: return mix(0, tint::BLUE, 0.35f + 0.65f * hold(loud_ < 0 ? wave() : loud_, 0, 1));
+        case THINKING: return mix(0, tint::VIOLET, wave());
+        case BLISS: case LOVING: case KISSY: return mix(0, tint::PINK, wave());
+        case ANGRY: case OUCH: return mix(0, tint::RED, wave());
+        case WOOZY: case SURPRISED: case SHOCKED: return mix(0, tint::YELLOW, wave());
         case LAUGHING: case FUNNY: case HAPPY: return mix(0, tint::ORANGE, 0.7f);
         case SAD: case CRYING: return mix(0, 0x3355CC, 0.5f);
-        case ASLEEP: return mix(0, 0x223366, 0.3f * wave);
+        case ASLEEP: return mix(0, 0x223366, 0.3f * wave());
         default: return mode_ == TALKING ? mix(0, tint::TEAL, 0.3f + 0.7f * voice_) : 0;
     }
 }
 
 void Life::head(float& yaw, float& pitch) const
 {
+    if (naps()) { yaw = 0, pitch = -5; return; }
     yaw = face.now[LOOK_X] * 9 + face.now[SHIFT_X] * 0.4f;
     pitch = -face.now[LOOK_Y] * 5 - face.now[SHIFT_Y] * 0.5f + (shows_ == ASLEEP ? -9 : shows_ == LISTENING ? 4 : 0);
 }

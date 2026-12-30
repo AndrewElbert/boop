@@ -4,6 +4,7 @@ While the robot is plugged into this Mac it writes a running log to the cable. F
 asleep, listening or speaking, what it heard and said, and which app is open. Everything else in the log (Wi-Fi names and so
 on) is dropped at once, and nothing is ever written to disk here. It can restart() the robot, the same as a press on its reset
 button. And it can write() one line, but only when Boop's own program asks where this Mac lives (see remote.py).
+Who looks for a mistake in the program on the chip wants to see all of it: ./robot log cable 60 shows it live, for 60 seconds, without names, addresses and what people said: plain().
 Without a cable Boop's own program tells the same over the Wi-Fi: far(). With M5Stack's program everything still works without
 a cable, only the timing is less exact.
 """
@@ -16,6 +17,7 @@ import logging
 import os
 import re
 import struct
+import sys
 import termios
 import time
 
@@ -25,8 +27,21 @@ STATE = re.compile(r"State: (\w+) -> (\w+)")
 APP = re.compile(r"\[(Launcher|AI\.AGENT|DANCE|AVATAR|SETUP|EZDATA|APP\.CENTER|[A-Z][A-Z. ]{2,18})\] on (open|close)", re.IGNORECASE)
 HOME = "LAUNCHER"                       # the home screen: the robot is on, but it cannot hear anybody there
 HOME_MEMORY = 100000                    # free memory on the home screen is about 110000 (measured 2026-12-27); talking needs much more of it
-TROUBLE = re.compile(r"Guru Meditation|Backtrace:|abort\(\) was called|stack overflow|assert failed|Task watchdog got triggered|Rebooting\.\.\.")
+TROUBLE = re.compile(r"Guru Meditation|Backtrace:|abort\(\) was called|stack overflow|assert failed|task_wdt: |Rebooting\.\.\.")
 HEARD, SAID = re.compile(r"Application: >> (.+)"), re.compile(r"Application: << (.+)")
+HIDDEN = re.compile(r"\((?:wifi|Wifi\w*|WiFi\w*|Ota|OTA|Settings|esp_netif\w*|nvs\w*|SSID\w*|Provision\w*|blufi\w*)\)|\b(?:wifi|Wifi\w*|WiFi\w*|Ota|OTA|Settings|esp_netif\w*|SSID\w*|SsidManager|blufi\w*)\s*:", re.IGNORECASE)
+SECRETS = ((re.compile(r"(Application: (?:>>|<<) )(.+)"), lambda m: "%s(%d letters)" % (m.group(1), len(m.group(2)))), (re.compile(r"\b\w+://\S+"), "(address)"), (re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b"), "(address)"),
+           (re.compile(r"\b(?:[0-9a-fA-F]{2}[:-]){5}[0-9a-fA-F]{2}\b"), "(address)"), (re.compile(r"\"[^\"]{3,}\""), "(text)"), (re.compile(r"[\w+/=-]{20,}(?=\s|$|[,;.)])"), "(key)"))
+
+
+def plain(raw):
+    """A line of his program that everybody may see, or None: nothing about the Wi-Fi and the cloud's address book, no address, no key, and of what people said only how long it was."""
+    text = re.sub(r"\x1b\[[0-9;]*m", "", raw).strip()
+    if not text or HIDDEN.search(text):
+        return None
+    for what, instead in SECRETS:
+        text = what.sub(instead, text)
+    return text[:300]
 
 
 async def find_port():
@@ -52,6 +67,7 @@ class Nerve:
         self.woke, self.lost, self.lost_at, self.signal, self.free, self.routers = 0.0, 0, 0.0, None, None, []
         self.talk = collections.deque(maxlen=60)            # (time, "heard" or "said", text): only in memory
         self.listeners, self.changed, self.fd, self.restarted = [], asyncio.Event(), None, -1e9
+        self.deep = None                                    # a function that wants every line, see plain()
 
     # ---------------------------------------------------------------- what others ask
     @property
@@ -164,6 +180,8 @@ class Nerve:
             return False
 
     def line(self, raw):
+        if self.deep:
+            self.deep(raw)
         text = re.sub(r"\x1b\[[0-9;]*m", "", raw)
         m = STATE.search(text)
         if m:
@@ -289,16 +307,21 @@ class Nerve:
 
 
 class Feed:
-    """Lets other programs of this Mac user (the test script, for example) watch live. A socket file inside the private data folder."""
+    """Lets other programs of this Mac user (the test script, for example) watch live. A socket file inside the private data folder. Whoever says "cable" first gets every line of his program, too."""
 
     def __init__(self, path):
-        self.path, self.writers = path, set()
+        self.path, self.writers, self.curious = path, set(), set()
 
-    def send(self, kind, text=""):
+    def cable(self, raw):
+        """For Nerve.deep. Costs nothing while nobody asks."""
+        if self.curious and (text := plain(raw)):
+            self.send("cable", text, self.curious)
+
+    def send(self, kind, text="", to=None):
         line = (json.dumps({"at": round(time.time(), 2), "kind": kind, "text": text}, ensure_ascii=False) + "\n").encode()
-        for w in list(self.writers):
+        for w in list(self.writers if to is None else to):
             if w.is_closing() or w.transport.get_write_buffer_size() > 200_000:
-                self.writers.discard(w)
+                self.writers.discard(w), self.curious.discard(w)
                 continue
             w.write(line)
 
@@ -306,9 +329,11 @@ class Feed:
         async def client(reader, writer):
             self.writers.add(writer)
             try:
-                await reader.read()
+                while said := await reader.readline():
+                    if said.strip() == b"cable":
+                        self.curious.add(writer)
             finally:
-                self.writers.discard(writer)
+                self.writers.discard(writer), self.curious.discard(writer)
                 writer.close()
         self.path.unlink(missing_ok=True)
         server = await asyncio.start_unix_server(client, path=str(self.path))
@@ -318,3 +343,26 @@ class Feed:
             for w in list(self.writers):
                 w.close()
         self.path.unlink(missing_ok=True)
+
+
+async def look(path, seconds):
+    """For ./robot log cable: what his own program writes, live."""
+    try:
+        reader, writer = await asyncio.open_unix_connection(str(path))
+    except OSError:
+        return print("The brain is not running, and it is the one that holds the cable: ./robot start --no-stage")
+    writer.write(b"cable\n")
+    end = time.monotonic() + seconds
+    while (left := end - time.monotonic()) > 0:
+        try:
+            m = json.loads(await asyncio.wait_for(reader.readline(), left) or "0")
+        except asyncio.TimeoutError:
+            break
+        if not m:
+            return print("The brain has stopped.")
+        if m["kind"] == "cable":
+            print("%s.%02d  %s" % (time.strftime("%H:%M:%S", time.localtime(m["at"])), m["at"] * 100 % 100, m["text"]), flush=True)
+
+
+if __name__ == "__main__":
+    asyncio.run(look(sys.argv[1], float(sys.argv[2]) if len(sys.argv) > 2 else 60))

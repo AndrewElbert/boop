@@ -13,6 +13,9 @@
 #include "assets/assets.h"
 #include "assets/lang_config.h"
 #include "board.h"
+#include "breath.h"
+#include "cone.h"
+#include "volume.h"
 #include "cJSON.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -26,13 +29,18 @@
 #include "hal/hal.h"
 #include "hal/usb_serial_jtag_ll.h"
 #include "esp_wifi.h"
+#include "fast_memory.h"
 #include "light_sensor.h"
 #include "line.h"
+#include "neck.h"
 #include "nvs.h"
+#include "room.h"
+#include "router.h"
 #include "safe_start.h"
 #include "settings.h"
 #include "stackchan/stackchan.h"
 #include "system_info.h"
+#include "voice.h"
 #include "wifi_manager.h"
 
 namespace boop_robot {
@@ -55,9 +63,9 @@ Home home, come;
 bool came = false;
 
 enum { RESTS, CALLS, HEARS, THINKS, SPEAKS };
-std::atomic<bool> ready{false}, trouble{false}, lost{false}, napping{false}, hand{false}, wanted{false}, dark{false}, beep{false}, relight{false};
+std::atomic<bool> ready{false}, trouble{false}, lost{false}, napping{false}, hand{false}, wanted{false}, dark{false}, beep{false}, pop{false}, relight{false};
 std::atomic<bool> unknown{false}, owes{false};              // the cloud does not know this robot any more; one of the robot's own reminders is waiting
-std::atomic<int> bells{0}, shown{RESTS};                    // so often it still has to ring; what the face was told last
+std::atomic<int> bells{0}, shown{RESTS}, named{0};          // so often it still has to ring; what the face was told last; so many ms after his name he knew that they go on, or with a minus that they wait
 std::atomic<int64_t> hush{0}, sure{0};                      // until then it tries to end the talk; until then a second tap means yes
 std::atomic<int64_t> status_at{0}, line_until{0}, used_at{0}, head_free{0}, lights_free{0}, tapped_at{0}, drawn_at{0}, talked_at{0};
 std::string reminds;                                        // its text, for snoozing. Under BodyLock
@@ -67,6 +75,17 @@ constexpr int USUAL = 60;                                   // seconds from puls
 std::atomic<int> often{USUAL};                              // the Mac wants to look closer: so many seconds,
 std::atomic<int64_t> often_until{0};                        // until then
 std::atomic<bool> tuned{false};                             // it tries other numbers than the ones in tune.h
+std::atomic<int> sleepy{2};                                 // see radio()
+std::atomic<int64_t> guessed{0};                            // since then the face thinks, because whoever talks to him seems to have finished. The cloud has not said so yet
+
+struct Talks {                                              // how his voice has done since the last pulse
+    int answers = 0, thoughts = 0, feelings = 0, slowest = 0;                   // so many; of so many the next two are known; and the longest that somebody had to wait
+    int opened = 0, opening = 0, closed = 0;                                    // lines to the cloud: so many, all of them together in ms, and so many did not open
+    Answer sum;                                                                 // of all of them. longest, late and held: the worst
+};
+Talks talks;
+bool over_websocket = false;                                 // the line that is open, or was the last one. A talk goes on from one pulse to the next, so this is no part of Talks
+std::mutex talks_door;
 
 int64_t now_us() { return esp_timer_get_time(); }
 int inside() { return int(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)); }
@@ -86,7 +105,7 @@ void show_line(const char* text, int seconds = 0)           // one line under th
 void face(int mode)
 {
     static const char* const NAMES[] = {"idle", "calling", "listening", "thinking", "speaking"};
-    shown = mode, device.load()->tell("mode", "name", NAMES[mode]);
+    guessed = 0, shown = mode, device.load()->tell("mode", "name", NAMES[mode]);
 }
 
 void tell_mac(const char* kind, const char* text)                              // how the talk goes. The cable tells the same, but so Boop can stand anywhere in the house
@@ -181,6 +200,7 @@ struct Cable : boop::Doorman {
         if (t && !strcmp(t, "tune")) {
             boop::Tune now;
             now.take(m), device.load()->tune(now), eye.limits(now.light[0], now.light[1]), tuned = now.differs();
+            Application::GetInstance().GetAudioService().Patience(now.patience[0], now.patience[1], now.patience[2]);
             return true;
         }
         if (!t || strcmp(t, "closer")) return false;
@@ -212,21 +232,21 @@ bool arrived(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t*, void* di
 }
 
 // ---------------------------------------------------------------- the body, 50 times a second
+Neck neck;
 void move_head(int64_t now)                                                     // the eyes are quick, the head comes after them: not for every glance, and slowly
 {
-    static float yaw = 0, pitch = 0;
-    static int64_t differs = 0, moved = 0;
     static const int level = [] { const int l = hal_bridge::get_xiaozhi_config().idleRandomMovementLevel; return l < 0 ? 0 : l > 3 ? 3 : l; }();
-    const float to_yaw = dark ? 0 : fmaxf(-15, fminf(15, robot.yaw)), to_pitch = fmaxf(-12, fminf(12, robot.pitch)) + (hand ? 4 : 0);          // against the hand that pets it
-    const DeviceState s = talking();
-    if (now < head_free) { yaw = 99; return; }                                  // wherever it looks then, afterwards it comes back
-    if (moved && fabsf(to_yaw - yaw) < 4 && fabsf(to_pitch - pitch) < 3) { differs = 0; return; }
-    if (!differs) differs = now;
-    if ((!level && moved && yaw < 90) || !ready) return;
-    if (s != kDeviceStateIdle) return;                                          // the motors hum, and the microphone sits right beside them
-    if (now - differs < 250 * MS || (moved && now - moved < (hand ? SECOND : dark ? 10 * SECOND : REST[level]))) return;
-    yaw = to_yaw, pitch = to_pitch, moved = now, differs = 0;
-    GetStackChan().motion().moveWithSpeed(int(-yaw * 10), int((HOME_PITCH + pitch) * 10), 150);        // tenths of a degree; for the motor, plus is its own right
+    if (now < head_free) { neck.lost(); return; }                               // wherever it looks then, afterwards it comes back
+    const float yaw = dark ? 0 : fmaxf(-15, fminf(15, robot.yaw)), pitch = fmaxf(-12, fminf(12, robot.pitch)) + (hand ? 4 : 0);        // against the hand that pets it
+    const auto does = neck.step(now, yaw, pitch, ready && talking() == kDeviceStateIdle, hand, hand ? SECOND : dark ? 10 * SECOND : REST[level], level > 0);
+    auto& motion = GetStackChan().motion();
+    if (does == Neck::STOPS) { motion.stop(); ESP_LOGI(TAG, "somebody is there: his head holds still"); return; }
+    if (does != Neck::TURNS) return;
+    const auto turn = [](stackchan::motion::Servo& motor, float to) {           // the motors count in tenths of a degree
+        const Spring k = Neck::spring(to - float(motor.getCurrentAngle()) / 10);
+        motor.moveWithSpringParams(int(to * 10), k.stiffness, k.damping);
+    };
+    turn(motion.yawServo(), -yaw), turn(motion.pitchServo(), HOME_PITCH + pitch);        // for the motor, plus is its own right
 }
 
 void shine(int64_t now)                                                         // the lights on the body
@@ -271,8 +291,13 @@ void sounds(void*)                                                              
 {
     auto& app = Application::GetInstance();
     for (vTaskDelay(pdMS_TO_TICKS(3000));; vTaskDelay(pdMS_TO_TICKS(20))) {     // at first the loudspeaker is not ready yet
-        if (talking() == kDeviceStateSpeaking || talking() == kDeviceStateListening) { beep = false; continue; }          // the voice comes through the same door
+        const DeviceState s = talking();
+        if (const int ms = named.exchange(0)) ESP_LOGI(TAG, "after his name they %s (%d ms)", ms > 0 ? "go on" : "wait", std::abs(ms));
+        // "I listen", without the silence in front of the sound. And softer: at full loudness it drowned the first words, and now somebody will say something
+        if (pop && s != kDeviceStateIdle && pop.exchange(false) && s != kDeviceStateSpeaking) app.GetAudioService().PlaySound(Lang::Sounds::OGG_POPUP, 2, true);
+        if (s == kDeviceStateSpeaking || s == kDeviceStateListening) { beep = false; continue; }          // the voice comes through the same door
         if (beep.exchange(false)) app.PlaySound(Lang::Sounds::OGG_POPUP);
+        if (s == kDeviceStateConnecting) continue;                              // he hears already what somebody says to him, and a bell would drown it
         if (int n = bells; n > 0 && app.GetAudioService().IsPlaybackIdle() && bells.compare_exchange_strong(n, n - 1)) app.PlaySound(OGG_NEW_NOTIFICATION);          // a Stop in this moment counts
     }
 }
@@ -331,18 +356,21 @@ void tell_self(int wifi)                                                        
     if (device.load()->news(t)) battery_was = battery, wifi_was = wifi, plug_was = discharging, wait = 10;
 }
 
-void forget_channel()                                                           // M5Stack's software notes on which channel it met the router, and after a start it looks there and nowhere else. In a home with
-{                                                                               // two of them it so stays with the far one for ever, while the near one stands next to it. Without the note it takes the strongest
-    nvs_handle_t notes;
-    if (nvs_open("wifi", NVS_READWRITE, &notes) != ESP_OK) return;
-    char key[20] = "channel";
-    for (int i = 1; i <= 10; i++) nvs_erase_key(notes, key), snprintf(key, sizeof key, "channel%d", i);
-    nvs_commit(notes), nvs_close(notes);
+int voice_text(char* to, size_t room)                                           // how he has spoken, as a part of the pulse. Nothing, when nobody has talked to him
+{
+    std::lock_guard<std::mutex> hold(talks_door);
+    const Talks t = talks;
+    const Answer& s = t.sum;
+    talks = {};
+    if (!t.answers && !t.opened && !t.closed) { *to = 0; return 0; }
+    return snprintf(to, room, ",\"way\":\"%s\",\"voice\":[%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d]", over_websocket ? "websocket" : "udp",
+                    t.answers, s.spoke, s.holes, s.silent, s.longest, s.waited, s.pieces, s.missing, s.hidden, s.stretched, s.late, s.held,
+                    t.thoughts ? s.thought / t.thoughts : -1, t.feelings ? s.felt / t.feelings : -1, t.slowest, t.opened, t.opened ? t.opening / t.opened : -1, t.closed, s.paused);
 }
 
 void pulse(int64_t now)                                                         // how it feels from the inside, for the Mac
 {
-    constexpr size_t ROOM = 1024;
+    constexpr size_t ROOM = 1536;
     static char* const text = static_cast<char*>(heap_caps_malloc(ROOM, MALLOC_CAP_SPIRAM));
     static const char* const MODES[] = {"awake", "asleep", "talk"};             // as in Device::Mode. In M5Stack's menu there is no line, so nobody would hear a pulse
     static int64_t last = 0;
@@ -360,37 +388,59 @@ void pulse(int64_t now)                                                         
     nvs_get_stats(nullptr, &saves);
     wifi_ap_record_t router{};
     if (esp_wifi_sta_get_ap_info(&router) != ESP_OK) router.rssi = 0, router.primary = 0;
-    // who had the chip since the last pulse, in thousandths of the time: the screen, whoever listens for "Hi, Stack Chan", and nobody. They share one half. Then the microphone and nobody on the other half
-    static constexpr const char* WHO[] = {"taskLVGL", "audio_afe", "IDLE1", "audio_input", "IDLE0"};
-    static uint32_t had[5] = {};
-    int load[5];
-    for (int i = 0; i < 5; i++) {
+    // who had the chip since the last pulse, in thousandths of the time: the screen, whoever listens for "Hi, Stack Chan", nobody on the half where he draws, the microphone, nobody on the other half,
+    // and update() in here. The listener works with the microphone since 2026-12-30, before that he shared a half with the screen
+    static constexpr const char* WHO[] = {"taskLVGL", "audio_afe", "IDLE1", "audio_input", "IDLE0", "stackchan"};
+    static uint32_t had[6] = {};
+    int load[6];
+    for (int i = 0; i < 6; i++) {
         TaskStatus_t t{};
         if (const TaskHandle_t task = xTaskGetHandle(WHO[i])) vTaskGetInfo(task, &t, pdFALSE, eReady);
         load[i] = int(uint32_t(t.ulRunTimeCounter - had[i]) / uint32_t((now - last) / 1000 + 1)), had[i] = t.ulRunTimeCounter;
     }
-    char steps[96] = "";
+    static constexpr const char* OTHERS[Device::BESIDE] = {"audio_afe", "stackchan", "opus_codec", "audio_output", "audio_input", "main", "line"};          // who may interrupt the drawing
+    TaskHandle_t others[Device::BESIDE];
+    for (int i = 0; i < Device::BESIDE; i++) others[i] = xTaskGetHandle(OTHERS[i]);
+    device.load()->beside(others);
+    char steps[96] = "", voice[224], tight[96] = "";
+    voice_text(voice, sizeof voice);
+    const Breath::Minute m = tightest();
+    if (const int(&t)[Breath::WHO] = m.tight; t[0] >= 0) snprintf(tight, sizeof tight, ",\"tired\":%d,\"tight\":[%d,%d,%d,%d,%d,%d,%d,%d]", m.out, t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7]);
     if (!told) snprintf(steps, sizeof steps, ",\"steps\":[%d,%d,%d,%d,%d,%d]", int(free_at[START]), int(free_at[DISPLAY]), int(free_at[SCREENS]), int(free_at[WIFI]), int(free_at[VOICE]), int(free_at[LINE]));
     snprintf(text, ROOM,
-             "{\"do\":\"pulse\",\"build\":\"%s\",\"up\":%d,\"why\":\"%s\",\"crashes\":%d,\"seconds\":%d,\"mode\":\"%s\",\"pictures\":%d,\"work\":%d,\"worst\":%d,\"page\":\"%s\",\"touches\":%d,\"answer\":%d,\"slowest\":%d,\"lost\":%d,\"stuck\":%d,"
-             "\"inside\":%d,\"lowest\":%d,\"dma\":%d,\"dma_low\":%d,\"block\":%d,\"outside\":%d,\"stacks\":[%d,%d,%d,%d,%d,%d,%d],\"load\":[%d,%d,%d,%d,%d],\"saves\":%d,\"battery\":%d,\"plugged\":%s,\"wifi\":%d,\"channel\":%d,\"light\":%d,\"dark\":%s,\"cost\":%d,\"tuned\":%s%s}",
-             guard::build(), int(now / SECOND), guard::reason(), guard::crashes(), seconds, MODES[p.mode], p.pictures, p.average, p.worst, boop::ABOUT[p.page].name, p.touches, p.answer, p.slowest, p.lost, p.stuck,
+             "{\"do\":\"pulse\",\"build\":\"%s\",\"up\":%d,\"why\":\"%s\",\"crashes\":%d,\"seconds\":%d,\"mode\":\"%s\",\"pictures\":%d,\"work\":%d,\"worst\":%d,\"own\":%d,\"thief\":\"%s\",\"took\":%d,\"page\":\"%s\",\"touches\":%d,\"answer\":%d,\"slowest\":%d,\"lost\":%d,\"stuck\":%d,"
+             "\"inside\":%d,\"lowest\":%d,\"dma\":%d,\"dma_low\":%d,\"block\":%d,\"outside\":%d,\"stacks\":[%d,%d,%d,%d,%d,%d,%d],\"load\":[%d,%d,%d,%d,%d,%d],\"saves\":%d,\"battery\":%d,\"plugged\":%s,\"wifi\":%d,\"channel\":%d,\"light\":%d,\"dark\":%s,\"cost\":%d,\"tuned\":%s%s%s%s}",
+             guard::build(), int(now / SECOND), guard::reason(), guard::crashes(), seconds, MODES[p.mode], p.pictures, p.average, p.worst, p.own, p.thief < 0 ? "" : OTHERS[p.thief], p.took, boop::ABOUT[p.page].name, p.touches, p.answer, p.slowest, p.lost, p.stuck,
              inside(), int(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)),
              int(heap_caps_get_free_size(MALLOC_CAP_DMA)), int(heap_caps_get_minimum_free_size(MALLOC_CAP_DMA)), int(heap_caps_get_largest_free_block(MALLOC_CAP_DMA)),          // what the Wi-Fi and the display can use. 8 kB of the memory inside are too slow for them
-             int(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)), left("taskLVGL"), left("line"), left(nullptr), left("main"), left("opus_codec"), left("audio_input"), left("audio_output"), load[0], load[1], load[2], load[3], load[4], int(saves.available_entries), battery, discharging ? "false" : "true",
-             router.rssi, router.primary, eye.bright(), dark ? "true" : "false", cost, tuned ? "true" : "false", steps);
+             int(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)), left("taskLVGL"), left("line"), left(nullptr), left("main"), left("opus_codec"), left("audio_input"), left("audio_output"), load[0], load[1], load[2], load[3], load[4], load[5], int(saves.available_entries), battery, discharging ? "false" : "true",
+             router.rssi, router.primary, eye.bright(), dark ? "true" : "false", cost, tuned ? "true" : "false", voice, tight, steps);
     if (line->send(text) && free_at[VOICE]) told = true;                        // without the cloud the voice comes late: then they come again
     last = now, cost = int(now_us() - begin);
 }
 
 void right_face(int64_t now)                                                    // M5Stack's software tells with a line of text what it does, and a line can get lost. A face that listens for ever would be a lie
 {
-    static int64_t wrong = 0;
+    static int64_t wrong = 0, calls = 0;
     const DeviceState s = talking();
-    const int is = s == kDeviceStateListening ? HEARS : s == kDeviceStateSpeaking || s == kDeviceStateNotifying ? SPEAKS : s == kDeviceStateConnecting ? CALLS : RESTS, was = shown;
+    calls = s != kDeviceStateConnecting ? 0 : calls ? calls : now;
+    const bool hears = s == kDeviceStateListening || (calls && now - calls < 3 * SECOND && Application::GetInstance().GetAudioService().IsAudioProcessorRunning());    // while the line opens, he listens already. But he can keep only the last 4.8 seconds
+    const int is = hears ? HEARS : s == kDeviceStateSpeaking || s == kDeviceStateNotifying ? SPEAKS : s == kDeviceStateConnecting ? CALLS : RESTS, was = shown;
+    if (is == HEARS && was == THINKS && guessed && now - guessed > 4 * SECOND) face(HEARS);       // the cloud heard no question in that, and still listens
     if (is == was || (is == HEARS && was == THINKS)) wrong = 0;
     else if (!wrong) wrong = now;
     else if (now - wrong > 1500 * MS) wrong = 0, face(is);
+}
+
+void save_power()                                                               // M5Stack's software lets the Wi-Fi sleep a second at a time between two talks. Then whatever the Mac sends comes 0.6 seconds late (measured 2026-12-28),
+{                                                                               // and Boop feels slow. With the cable in there is nothing to save, and on battery it is little beside the lamp and the pictures
+    int percent = 0;
+    bool charging = false, discharging = false;
+    if (!Board::GetInstance().GetBatteryLevel(percent, charging, discharging)) return;
+    const int want = !discharging ? 0 : napping ? 2 : 1;
+    if (want == sleepy) return;
+    sleepy = want;
+    later([] { if (talking() == kDeviceStateIdle) Board::GetInstance().SetPowerSaveLevel(PowerSaveLevel::LOW_POWER); });          // M5Stack's board asks radio() what that means. After a talk it does so by itself
 }
 
 void still_alive(int64_t now)                                                   // somebody who waits for ever makes no noise: the screen stands still, or nobody listens. Then it does what the owner would do, too
@@ -426,6 +476,7 @@ void every_second(int64_t now)
         if (stranger || now - there > 2 * MINUTE) { ESP_LOGI(TAG, "looking for a home"); asked = now + (stranger ? 20 : 120) * SECOND; }
     }
     { BodyLock lock; owes = !tools::get_active_reminders().empty(); }
+    save_power();
     right_face(now);
     still_alive(now);
     guard::update(now);
@@ -440,7 +491,7 @@ bool on() { return device != nullptr; }
 void start()
 {
     guard::start();
-    reached(START);
+    boop::count_memory(), reached(START);
     body = xSemaphoreCreateRecursiveMutex();
     GetHAL().onHeadPetGesture.connect([](HeadPetGesture g) {
         if (!on() || (g != HeadPetGesture::Press && g != HeadPetGesture::Release)) return;
@@ -591,8 +642,56 @@ void finger(int count, int x, int y)
 bool needed() { return on() && (wanted.exchange(false) || owes || device.load()->rings_within(45 * 60)); }
 void nap(bool is) { if (on()) napping = is; }
 void voice(const int16_t* pcm, int n, int rate) { if (on()) device.load()->voice(pcm, n, rate); }
-void room(const int16_t* pcm, int n, int channels) { if (on()) device.load()->room(pcm, n, channels); }
+void room(const int16_t* pcm, int n, int channels)                              // every 10 ms, always from the task that reads the microphone
+{
+    static Room ear;
+    static int64_t told = 0;
+    if (!on()) return;
+    device.load()->room(pcm, n, channels);
+    const int64_t now = now_us();
+    if (!ear.hears(pcm, n, channels)) return;
+    neck.hears(now);
+    if (now - told > SECOND) told = now, device.load()->hears();                // somebody is there: he does not nap
+}
+void gentle(int16_t* pcm, int n, int volume) { static Cone cone; cone.play(pcm, n, amplifier(volume)); }
 void looked() { head_free = now_us() + 25 * SECOND; }
 void colored() { lights_free = now_us() + 10 * MINUTE; }
+int radio() { return on() ? int(sleepy) : 2; }
+
+void answered(const Answer& a)
+{
+    if (!a.spoke) return;                                                       // the cloud had nothing to say
+    std::lock_guard<std::mutex> hold(talks_door);
+    Talks& t = talks;
+    Answer& s = t.sum;
+    t.answers++;
+    s.pieces += a.pieces, s.missing += a.missing, s.spoke += a.spoke, s.holes += a.holes, s.silent += a.silent, s.hidden += a.hidden, s.stretched += a.stretched, s.waited += a.waited, s.paused += a.paused;
+    s.longest = std::max(s.longest, a.longest), s.late = std::max(s.late, a.late), s.held = std::max(s.held, a.held);
+    if (a.thought >= 0) s.thought = (t.thoughts++ ? s.thought : 0) + a.thought;
+    if (a.felt >= 0) s.felt = (t.feelings++ ? s.felt : 0) + a.felt, t.slowest = std::max(t.slowest, a.felt);
+}
+
+void finished(bool yes)                                                         // the cloud says so only later, and until then nobody knew whether he had noticed
+{
+    if (!on() || shown != (yes ? HEARS : THINKS)) return;
+    face(yes ? THINKS : HEARS);
+    if (yes) guessed = now_us();
+}
+
+void called(bool they_go_on, int ms) { named = they_go_on ? ms : -ms; }
+
+void ding()
+{
+    if (on()) pop = true;
+    else later([] { Application::GetInstance().PlaySound(Lang::Sounds::OGG_POPUP); });                    // M5Stack's own screens have no task for that
+}
+
+void line_open(int ms, bool websocket)
+{
+    std::lock_guard<std::mutex> hold(talks_door);
+    over_websocket = websocket;
+    if (ms < 0) talks.closed++;
+    else talks.opened++, talks.opening += ms;
+}
 
 }  // namespace boop_robot

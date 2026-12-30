@@ -18,11 +18,9 @@ void Boop::begin(Host& h, uint32_t seed)
 {
     host = &h;
     life.begin(seed);
-    lv_obj_t* screen = lv_screen_active();
-    lv_obj_remove_style_all(screen);
-    lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
-    lv_obj_remove_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
-    for (lv_event_code_t code : {LV_EVENT_INVALIDATE_AREA, LV_EVENT_RENDER_START, LV_EVENT_RENDER_READY}) lv_display_add_event_cb(lv_display_get_default(), only_shown, code, this);
+    lv_screen_load(card(nullptr, 0, 0, WIDE_PX, HIGH_PX, look().back, 0));      // what was there before stays as it is, only out of sight
+    for (lv_obj_t* o : {lv_layer_top(), lv_layer_sys()}) layer(o, false);        // LVGL's own, above everything: nobody is there, and yet it draws them in every strip
+    for (lv_event_code_t code : {LV_EVENT_INVALIDATE_AREA, LV_EVENT_RENDER_START, LV_EVENT_RENDER_READY, LV_EVENT_REFR_READY}) lv_display_add_event_cb(lv_display_get_default(), only_shown, code, this);
     dress(DAY);
 }
 
@@ -45,14 +43,20 @@ void Boop::dress(const Look& l)                                                 
         for (lv_obj_t* o : {stage_, overlay_}) if (o) lv_obj_set_y(o, 0);
         small_faces();
     }
+    hide(), made_ = true;                                                       // and in the next picture everybody sees all of it
 }
 
 // A new screen does not slide in, it stands there and is uncovered from one side. A picture in which everything is at another place takes the robot 40 to 60 ms,
-// one in which 60 more columns appear 10. What is not uncovered yet stays on the glass as it was: nothing out there is painted
+// one in which 60 more columns appear 10. What is not uncovered yet stays on the glass as it was: nothing out there is painted.
+// To make a screen takes as long as to paint the half of it. So the picture in which it is made shows nothing of it, and the next one begins, right after it
 void Boop::only_shown(lv_event_t* e)
 {
     Boop& b = *static_cast<Boop*>(lv_event_get_user_data(e));
-    if (lv_event_get_code(e) != LV_EVENT_INVALIDATE_AREA) { b.paints_ = lv_event_get_code(e) == LV_EVENT_RENDER_START; return; }
+    if (const lv_event_code_t code = lv_event_get_code(e); code != LV_EVENT_INVALIDATE_AREA) {
+        b.paints_ = code == LV_EVENT_RENDER_START;
+        if (code == LV_EVENT_REFR_READY) b.made_ = false;
+        return;
+    }
     if (!b.wipes_ || b.paints_) return;                                         // while it paints, LVGL only asks how high a strip may be
     lv_area_t& a = *lv_event_get_invalidated_area(e);
     const lv_area_t& s = b.shown_;
@@ -60,22 +64,32 @@ void Boop::only_shown(lv_event_t* e)
     if (a.x1 > a.x2 || a.y1 > a.y2) a = {s.x1, s.y1, s.x1, s.y1};
 }
 
-void Boop::uncover(bool begins)                                                 // as much as slide_ and sheet_ say
+void Boop::hide()                                                               // LVGL wants to paint something. So it gets a single point, in the corner from which the new screen comes
 {
-    if (begins) wipes_ = true, lv_inv_area(nullptr, nullptr);                   // a row that was pressed, or news on the page under it: painted now it would show a piece of the new screen too early
-    const lv_area_t was = shown_;
-    shown_ = {0, 0, WIDE_PX - 1, HIGH_PX - 1};
-    if (const int x = int(WIDE_PX * slide_); slide_ > 0) (slide_way_ > 0 ? shown_.x1 : shown_.x2) = slide_way_ > 0 ? x : WIDE_PX - 1 - x;
-    if (const int y = int(HIGH_PX * sheet_); sheet_ > 0) (sheet_way_ > 0 ? shown_.y1 : shown_.y2) = sheet_way_ > 0 ? y : HIGH_PX - 1 - y;
-    if (begins) return;                                                         // what is made now is new, so LVGL paints that part by itself
-    lv_area_t strip = shown_;
-    if (was.x1 > shown_.x1) strip.x2 = was.x1 - 1; else if (was.x2 < shown_.x2) strip.x1 = was.x2 + 1;
-    if (was.y1 > shown_.y1) strip.y2 = was.y1 - 1; else if (was.y2 < shown_.y2) strip.y1 = was.y2 + 1;
-    lv_obj_invalidate_area(lv_screen_active(), &strip);
-    wipes_ = slide_ > 0 || sheet_ > 0;
+    wipes_ = true, lv_inv_area(nullptr, nullptr);                               // a row that was pressed, or news on the page under it: painted now it would show a piece of the new screen too early
+    const bool far = slide_ > 0 ? slide_way_ > 0 : sheet_way_ > 0;
+    const int x = far ? WIDE_PX - 1 : 0, y = far ? HIGH_PX - 1 : 0;
+    shown_ = {x, y, x, y};
 }
 
-void Boop::whole() { if (wipes_) slide_ = sheet_ = 0, wipes_ = false, lv_obj_invalidate(lv_screen_active()); }
+void Boop::uncover()                                                            // as much as slide_ and sheet_ say. What opens over the big face moves by itself, so all of that is there at once
+{
+    const lv_area_t was = shown_;
+    const float sheet = grows_ ? 0 : sheet_;
+    shown_ = {0, 0, WIDE_PX - 1, HIGH_PX - 1};
+    if (const int x = int(WIDE_PX * slide_); slide_ > 0) (slide_way_ > 0 ? shown_.x1 : shown_.x2) = slide_way_ > 0 ? x : WIDE_PX - 1 - x;
+    if (const int y = int(HIGH_PX * sheet); sheet > 0) (sheet_way_ > 0 ? shown_.y1 : shown_.y2) = sheet_way_ > 0 ? y : HIGH_PX - 1 - y;
+    lv_area_t strip = shown_;
+    constexpr int OVER = 3;                                                     // a letter may hang over beside its text, and LVGL leaves it out where it paints nothing but that. So each piece takes a bit of the one before
+    if (was.x1 < was.x2) {                                                      // otherwise this is the first piece, and all of it is new
+        if (was.x1 > shown_.x1) strip.x2 = was.x1 + OVER; else if (was.x2 < shown_.x2) strip.x1 = was.x2 - OVER;
+        if (was.y1 > shown_.y1) strip.y2 = was.y1 + OVER; else if (was.y2 < shown_.y2) strip.y1 = was.y2 - OVER;
+    }
+    lv_obj_invalidate_area(lv_screen_active(), &strip);
+    wipes_ = slide_ > 0 || sheet > 0;
+}
+
+void Boop::whole() { if (wipes_) slide_ = 0, sheet_ = grows_ ? sheet_ : 0, wipes_ = false, lv_obj_invalidate(lv_screen_active()); }
 
 void Boop::hear_music()
 {
@@ -135,9 +149,9 @@ void Boop::go(PageId id, int way)
     used_ |= finger_down, settle();                                             // a finger that is down now meant the page that goes
     if (page_ == TRAIN_PAGE) know.train_to[0] = 0;
     if (way) dawn_in_ = 0;                                                      // somebody has other plans for the morning
-    slide_ = way && !overlay_ ? 0.8f : 0, slide_way_ = way, side_ = false;      // under a pop-up nobody sees a page come
+    slide_ = way && !overlay_ ? 1 : 0, slide_way_ = way, side_ = false;         // under a pop-up nobody sees a page come
     if (!overlay_) sheet_ = 0, wipes_ = false;
-    if (slide_ > 0) uncover(true);                                              // the new screen comes from that side
+    if (slide_ > 0) hide(), made_ = true;                                       // the new screen comes from that side
     delete now_;
     mini_.off(), title_ = clock_ = link_ = stop_ = nullptr;
     if (root_) lv_obj_delete(root_);
@@ -202,6 +216,7 @@ void Boop::tick(float dt, uint32_t now)
     const bool next = now != know.now;
     know.now = now;
     if (know.online) know.last = now, seen_ = time;
+    if (page_ != FACE || pop_ != NONE || know.next_timer()) life.hears();       // no nap: there is something to see, or somebody waits for a timer
     const bool slept = life.asleep();
     life.step(dt);
     if (life.asleep() != slept) stale_ = true;                                  // not up to a second later
@@ -223,19 +238,21 @@ void Boop::tick(float dt, uint32_t now)
         if (wake_) { char t[16]; know.time_text(t, sizeof t, now, false); set(wake_, t); }
         now_->fresh();
     }
+    const float piece = made_ ? 0 : hides() ? 0.25f : fminf(dt * 9, 0.25f);     // of a new screen: never more than a quarter in one picture, and that much in the first one
     if (slide_ > 0) {
-        if (!side_) slide_ = slide_ > dt * 8 + (wipes_ ? 0 : 0.48f) ? slide_ - dt * 8 : 0;
+        const float far = wipes_ ? piece : dt * 8;
+        if (!side_) slide_ = slide_ > far + (wipes_ ? 0 : 0.48f) ? slide_ - far : 0;
         if (!wipes_) lv_obj_set_x(root_, int(slide_way_ * SLIDE_PX * slide_ * slide_));          // a finger pulls the old one a bit
     }
-    if (wipes_ && sheet_ > 0) sheet_ = sheet_ > dt * 7 ? sheet_ - dt * 7 : 0;
-    else if (lv_obj_t* moves = leaving_ ? leaving_ : overlay_; moves && sheet_ > 0) {              // over the big face a pop-up slides: it brakes when it comes, and gathers speed when it goes
+    if (wipes_ && !grows_ && sheet_ > 0) sheet_ = sheet_ > piece ? sheet_ - piece : 0;
+    else if (lv_obj_t* moves = leaving_ ? leaving_ : overlay_; moves && sheet_ > 0 && !made_) {    // over the big face a pop-up slides: it brakes when it comes, and gathers speed when it goes
         sheet_ = sheet_ > dt * (leaving_ ? 7 : 11) ? sheet_ - dt * 6 : 0;       // slow pictures: what is left goes with this one, instead of 60 ms more for a few points
         const float far = leaving_ ? 1 - sheet_ : sheet_;
         const int y = int(sheet_way_ * HIGH_PX * far * far);
         lv_obj_set_y(moves, y);
         if (sheet_ <= 0) drop();
     }
-    if (wipes_) uncover();
+    if (wipes_ && !made_) uncover();
     if (const bool ears = life.mode() == Life::HEARING && page_ != FACE && pop_ == NONE; ears != listens()) {           // it goes on listening after an answer, and everybody should see how to end that
         if (stop_) lv_obj_delete(stop_), stop_ = nullptr;
         else stop_ = button(root_, 234, 3, 78, 36, look().card, ICON_MIC, "Stop", look().text, tapped, this, HANG_UP);
@@ -270,8 +287,9 @@ void Boop::tick(float dt, uint32_t now)
     // The lamp. In the dark it goes down slowly, together with the eyelids; a hand or an alarm brings it back at once, but not to full power: its white eyes would dazzle whoever touches it at 3 AM
     const bool dim = dark_ && (rest_ > 10 || (page_ == FACE && life.dreamy()));
     const int most = dark_ && pop_ != PANEL && light_ > 40 ? 40 : light_;
-    const float want = pop_ == RINGING ? 100 : life.asleep() ? 4 : dim && most > 12 ? 12 : most;
-    lamp_ = want < light_ && lamp_ > want ? fmaxf(want, lamp_ * (1 - dt * 0.8f)) : want;
+    // By day it takes a nap when nobody is there: a third of the light. It ages by the hour, and faster the brighter it is
+    const float want = pop_ == RINGING ? 100 : life.asleep() ? 4 : dim && most > 12 ? 12 : life.naps() ? fmaxf(most / 3.f, fminf(most, 20)) : most;
+    lamp_ = want < light_ && lamp_ > want ? fmaxf(want, lamp_ * (1 - dt * (dark_ ? 0.8f : 0.3f))) : want;
     if (const int now_shown = int(lamp_ + 0.5f); now_shown != shown_light_) host->light(shown_light_ = now_shown);
 }
 
@@ -444,7 +462,7 @@ void Boop::close()
     if (pop_ == RINGING) host->sound("hush");                                   // not one more bell
     if (overlay_) leaving_ = overlay_, sheet_ = 0.65f;                          // it goes the way it came. From a full 1 its first step is 6 points, and nobody sees that for 100 ms
     grows_ = grows_ && page_ == FACE;
-    if (leaving_ && !grows_) sheet_ = 0.8f, sheet_way_ = -sheet_way_, slide_ = 0, uncover(true), drop(), sheet_ = 0.8f;          // it is gone at once, and what was under it is uncovered from the other side
+    if (leaving_ && !grows_) sheet_way_ = -sheet_way_, slide_ = 0, hide(), drop(), sheet_ = 1;       // it is gone at once, and what was under it is uncovered from the other side
     overlay_ = wake_ = nullptr, pop_ = NONE, rest_ = 0, stale_ = true;
     if (know.ring.on) return;
     life.act(HAPPY, 0.6f);
@@ -457,15 +475,14 @@ void Boop::open(Pop p)
     used_ |= finger_down;
     if (p != PANEL) settle();                                                   // that one is pulled down by a hand, which then has a long way to its buttons
     pop_ = p, rest_ = 0, side_ = false, wake_ = nullptr;
-    sheet_ = 0.85f, sheet_way_ = p == PANEL ? -1 : 1, grows_ = p != PANEL && p != DETAILS && page_ == FACE;
-    slide_ = 0, uncover(true), shown_ = {0, 0, 0, 0};                           // nobody sees how it is built
+    sheet_way_ = p == PANEL ? -1 : 1, grows_ = p != PANEL && p != DETAILS && page_ == FACE, sheet_ = grows_ ? 0.85f : 1;
+    slide_ = 0, hide(), made_ = true;                                           // nobody sees how it is built
     lv_obj_t* all = card(lv_screen_active(), 0, 0, WIDE_PX, HIGH_PX, look().back, 0);
     lv_obj_set_style_outline_width(all, 3, 0), lv_obj_set_style_outline_color(all, ink(look().card2), 0);               // its edge, which one only sees while it moves
     overlay_ = p == PANEL || p == DETAILS ? all : pane(lv_screen_active(), 0, 0, WIDE_PX, HIGH_PX);
     lv_obj_add_flag(overlay_, LV_OBJ_FLAG_CLICKABLE);
     if (p == PANEL || p == DETAILS) {
         if (p == PANEL) build_panel(); else now_->details(overlay_);
-        uncover(true), lv_obj_invalidate(lv_screen_active());
         return;
     }
     stage_ = all, pop_y_ = p == RINGING ? 64 : 48, pop_k_ = p == RINGING ? 0.58f : 0.5f;
@@ -474,8 +491,7 @@ void Boop::open(Pop p)
     if (p == NOTE_POP) build_note();
     if (p == MAIL_POP) build_mail();
     if (p == SELF_POP) build_self();
-    if (grows_) wipes_ = false, lv_obj_set_y(overlay_, int(HIGH_PX * sheet_ * sheet_)); else uncover(true);          // a part of it is there in the first picture already
-    lv_obj_invalidate(lv_screen_active());
+    if (grows_) lv_obj_set_y(overlay_, int(HIGH_PX * sheet_ * sheet_));         // a part of it is there in the first picture already
     small_faces();                                                              // right now, or the first picture has a black hole
 }
 

@@ -12,6 +12,7 @@ import json
 import logging
 import logging.handlers
 import os
+import re
 import signal
 import sys
 import time
@@ -31,6 +32,7 @@ from soul import Soul                                    # noqa: E402
 from store import Store                                  # noqa: E402
 
 log = logging.getLogger("service")
+re._MAXCACHE = 2000                                      # Python keeps 512 search patterns ready, and a varied day here needs 742: a reminder then built its own again, for up to 25 ms while all else waited
 
 
 class Hide(logging.Filter):
@@ -80,6 +82,21 @@ async def keep(name, make, stop, again=5.0):
                 pass
 
 
+async def sounds(stop, after):
+    """A sound is made when somebody wants it for the first time, and a calm one takes two seconds, or six when this Mac is busy. So once, when nobody waits, a program of its own makes all that are missing
+    (20 seconds of work, 54 MB) and gives way to everything else."""
+    try:
+        return await asyncio.wait_for(stop.wait(), after)
+    except asyncio.TimeoutError:
+        maker = await asyncio.create_subprocess_exec(sys.executable, str(HERE / "synth.py"), stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+    jobs = [asyncio.ensure_future(maker.wait()), asyncio.ensure_future(stop.wait())]
+    await asyncio.wait(jobs, return_when=asyncio.FIRST_COMPLETED)
+    if maker.returncode is None:
+        maker.terminate()
+    jobs[1].cancel()
+    await jobs[0]
+
+
 async def main(args):
     store = Store()
     lock = open(store.folder / "service.lock", "w")
@@ -98,6 +115,7 @@ async def main(args):
         await audio.Speaker.get()                                  # ready before the first sound
     nerve, feed = Nerve(), Feed(store.folder / "live.sock")
     nerve.listeners.append(feed.send)
+    nerve.deep = feed.cable
     room = Room(store, nerve)
     clock, soul = Clock(store, room), Soul(store)
     director = None
@@ -114,6 +132,7 @@ async def main(args):
         add_test_tools(powers)
     powers.listeners.append(lambda name, given, text, took: feed.send("power", "%s %s (%.1f s) %s" % (name, json.dumps(given, ensure_ascii=False), took, text)))
     link = Link(address, powers)
+    nerve.listeners.append(link.felt)
     log.info("started with %d tools%s", len(powers.tools), "" if director else ", without the stage")
 
     page = None
@@ -133,7 +152,7 @@ async def main(args):
                 pass
         path.unlink(missing_ok=True)
 
-    parts = {"clock": lambda: clock.run(stop), "music watch": lambda: room.watch(stop), "sleep": lambda: soul.sleep(stop), "heartbeat": heartbeat}
+    parts = {"clock": lambda: clock.run(stop), "sounds": lambda: sounds(stop, args.sounds_after), "music watch": lambda: room.watch(stop), "sleep": lambda: soul.sleep(stop), "heartbeat": heartbeat}
     if not args.no_cable:
         parts["cable"] = lambda: nerve.run(stop)
         parts["live feed"] = lambda: feed.run(stop)
@@ -206,6 +225,7 @@ if __name__ == "__main__":
     p.add_argument("--test-tools", action="store_true", help="add the tools that measure the cloud's limits")
     p.add_argument("--stay", action="store_true", help="keep ringing reminders even when the cloud refuses the address")
     p.add_argument("--quiet", action="store_true", help="log only to the file")
+    p.add_argument("--sounds-after", type=float, default=120, help="after so many seconds, make the sounds that are missing")
 
     async def whole(args):
         code = await main(args)

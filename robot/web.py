@@ -4,58 +4,177 @@ What leaves the house: only the question itself (a town, a topic, a team). No na
 Every function returns short text that is easy to say out loud, or raises Trouble with a sentence the robot can say.
 """
 import asyncio
+import contextvars
 import datetime as dt
 import difflib
+import gzip
 import html
+import http.client
+import io
 import json
 import math
 import random
 import re
+import select
+import socket
+import ssl
+import string
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache, partial
 from zoneinfo import ZoneInfo
 
 AGENT = "home-robot/1.0"
-_cache = {}
+IDLE, MOST = 55, 4_000_000                                # seconds that a quiet line stays open (the MBTA hangs up after 60, Open-Meteo after 75); bytes of one answer
+PATIENCE = 1.5                                            # seconds. Then an older answer has to do, where one is allowed
+EARLY = contextvars.ContextVar("early", default=False)    # set by whoever fetches ahead: then an answer is renewed after half of its time, so that it is still good when somebody asks
+_cache, _asked = {}, {}                                   # answers and when they came; questions that are on their way
+_lines, _lock = {}, threading.Lock()                      # open lines that nobody uses at the moment, by house
+_hands = ThreadPoolExecutor(12, "web")                    # threads of its own: slow websites must not take the few that the rest of the brain shares (they also look up where the cloud lives)
 
 
 class Trouble(Exception):
     """Something the robot can say out loud."""
 
 
+# ---------------------------------------------------------------- the way to a website
+# A new line costs three or four trips there and back, the question itself one: 89 ms against 23 for the forecast, 109 against 26 for the trains (old and new way in turns, 2026-12-28).
+# So a line stays open after its answer, and the next question to the same house takes it.
+@lru_cache(1)
+def _proof():
+    """The certificates we trust. Reading the list takes 25 ms, so it is read once."""
+    context = ssl.create_default_context()
+    context.set_alpn_protocols(["http/1.1"])
+    return context
+
+
+def _works(at, clock, line):
+    """Will this quiet line take another question? One that is dead without a word would swallow it, and only the time-out would tell."""
+    quiet = time.monotonic() - at
+    if quiet > IDLE or time.time() - clock - quiet > 2 or select.select([line.sock], [], [], 0)[0]:      # too old; this Mac has slept in between; they have hung up (then there is something to read: the end)
+        return False
+    with socket.socket(line.sock.family, socket.SOCK_DGRAM) as way:                                      # nothing is sent. It only tells from where this Mac would go there now: another address is another network
+        way.connect(line.sock.getpeername())
+        return way.getsockname()[0] == line.sock.getsockname()[0]
+
+
+def _free(house):
+    """An open line to this house that nobody uses, or None."""
+    while True:
+        with _lock:
+            if not _lines.get(house):
+                return None
+            at, clock, line = _lines[house].pop()
+        try:
+            if _works(at, clock, line):
+                return line
+        except (OSError, ValueError):
+            pass
+        line.close()
+
+
+def _put(house, line):
+    """The next question may have this line. Lines that nobody has wanted for long are hung up."""
+    now = time.monotonic()
+    with _lock:
+        _lines.setdefault(house, []).append((now, time.time(), line))
+        old = [(kept, x) for kept in _lines.values() for x in kept if now - x[0] > IDLE]
+        for kept, x in old:
+            kept.remove(x)
+    for _, x in old:
+        x[2].close()
+
+
+def _ask(url, seconds, data, head):
+    """One question to one house -> (status, headers, what came)"""
+    u = urllib.parse.urlsplit(url)
+    if u.scheme not in ("http", "https") or not u.hostname:
+        raise OSError("not a website")
+    house = u.scheme, u.hostname, u.port
+    for line in (_free(house), None):                     # they may hang up in the very moment when we ask: then once more, on a new line
+        new = line is None
+        if new:
+            if u.scheme in urllib.request.getproxies() and not urllib.request.proxy_bypass(u.hostname):  # this Mac goes out through a proxy: Python's own way knows how, with a new line every time
+                with urllib.request.urlopen(urllib.request.Request(url, data, head), timeout=seconds) as answer:
+                    return answer.status, answer.headers, answer.read(MOST)
+            line = http.client.HTTPSConnection(u.hostname, u.port, timeout=seconds, context=_proof()) if u.scheme == "https" else http.client.HTTPConnection(u.hostname, u.port, timeout=seconds)
+        else:
+            line.sock.settimeout(seconds)
+        try:
+            line.request("GET" if data is None else "POST", (u.path or "/") + ("?" + u.query if u.query else ""), data, head)
+            answer = line.getresponse()
+            break
+        except Exception as e:
+            line.close()
+            if new or not isinstance(e, (ConnectionError, http.client.BadStatusLine, ssl.SSLError)):
+                raise
+    try:
+        raw = answer.read(MOST)
+        if answer.length and len(raw) < MOST:
+            raise OSError("the answer broke off")         # half an answer must never be kept as a whole one
+    finally:
+        _put(house, line) if answer.isclosed() and line.sock else line.close()
+    return answer.status, answer.headers, raw
+
+
 def _get(url, seconds, body=None):
-    request = urllib.request.Request(url, headers={"User-Agent": AGENT, "Accept": "*/*"}) if body is None else urllib.request.Request(
-        url, json.dumps(body).encode(), {"User-Agent": AGENT, "Accept": "application/json, text/event-stream", "Content-Type": "application/json"})
-    with urllib.request.urlopen(request, timeout=seconds) as answer:
-        return answer.read(4_000_000)
+    """The whole question, in a thread."""
+    data, head = None, {"User-Agent": AGENT, "Accept": "*/*", "Accept-Encoding": "gzip"}               # packed, most answers are a fifth of the size
+    if body is not None:
+        data, head["Accept"], head["Content-Type"] = json.dumps(body).encode(), "application/json, text/event-stream", "application/json"
+    for _ in range(8):
+        status, told, raw = _ask(url, seconds, data, head)
+        if status < 300:
+            return gzip.GzipFile(fileobj=io.BytesIO(raw)).read(MOST) if told.get("Content-Encoding", "").lower() == "gzip" else raw
+        if status not in (301, 302, 303, 307, 308) or not told.get("Location"):
+            raise urllib.error.HTTPError(url, status, "", told, None)
+        url = urllib.parse.urljoin(url, urllib.parse.quote(told["Location"], string.punctuation, "iso-8859-1"))           # they live somewhere else now
+        data = data if status > 303 else None
+    raise OSError("sent from door to door")
+
+
+def _note(key, job):
+    """The answer is here. It is kept, also when nobody waits for it any more."""
+    _asked.pop(key, None)
+    if job.cancelled() or job.exception():
+        return
+    if len(_cache) > 200:
+        for k in sorted(_cache, key=lambda k: _cache[k][0])[:100]:
+            del _cache[k]
+    _cache[key] = (time.time(), job.result())
 
 
 async def get(url, params=None, keep=600, seconds=6, old_ok=True, body=None):
-    """Fetch a page. The same question within `keep` seconds is answered from memory. old_ok: an older answer is better than none. body: send this as JSON."""
+    """Fetch a page. The same question within `keep` seconds is answered from memory. body: send this as JSON.
+    old_ok: an older answer is better than none, and better than a long wait. True, or how many seconds old it may be."""
     if params:
         url += "?" + urllib.parse.urlencode(params)
     key = url if body is None else url + " " + json.dumps(body, sort_keys=True)
     old = _cache.get(key)
-    if old and time.time() - old[0] < keep:
+    age = time.time() - old[0] if old else math.inf
+    if age < (keep / 2 if EARLY.get() else keep):
         return old[1]
+    if key not in _asked:                                 # two who want to know the same at the same moment ask once
+        _asked[key] = asyncio.get_running_loop().run_in_executor(_hands, _get, url, seconds, body)
+        _asked[key].add_done_callback(partial(_note, key))
+    usable = bool(old) and (old_ok is True or age < old_ok)
     try:
-        data = await asyncio.to_thread(_get, url, seconds, body)
+        return await asyncio.wait_for(asyncio.shield(_asked[key]), PATIENCE if usable else None)         # shield: who gives up takes the answer away from nobody, and whoever asks next finds it here
     except urllib.error.HTTPError as e:
+        if usable and (e.code == 429 or e.code >= 500):
+            return old[1]
         if e.code == 429:
             raise Trouble("That service is busy, we asked it too often. Try again in a minute.") from None
         raise Trouble("That website said no, with error %d." % e.code) from None
     except Exception:
-        if old and old_ok:
+        if usable:
             return old[1]
         raise Trouble("I can't reach that website right now. The internet may be slow.") from None
-    if len(_cache) > 200:
-        for k in sorted(_cache, key=lambda k: _cache[k][0])[:100]:
-            del _cache[k]
-    _cache[key] = (time.time(), data)
-    return data
 
 
 async def get_json(url, params=None, keep=600, seconds=6, old_ok=True):
@@ -97,8 +216,15 @@ SKY = {0: "clear", 1: "mostly clear", 2: "partly cloudy", 3: "cloudy", 45: "fogg
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
-async def find_place(said):
-    """A town as people say it ("Boston", "Boston MA", "Portland, Maine") -> name, region, lat, lon, zone."""
+def _near(home, town):
+    """How much more a town counts when it lies close to home. The service knows the size, not who asks: for Quincy it says Illinois first, for Salem India."""
+    miles = 69 * math.hypot(town["latitude"] - home["lat"], (town["longitude"] - home["lon"]) * math.cos(math.radians(home["lat"])))
+    return 100 if miles <= 40 else 10 if miles <= 100 else 1
+
+
+async def find_place(said, home=None):
+    """A town as people say it ("Boston", "Boston MA", "Portland, Maine") -> name, region, lat, lon, zone. others: states with a town of that name, when it is not clear which one they mean.
+    home: without a state, the one next door counts more than a bigger one far away. Berlin stays in Germany, and Concord near Boston is not in California."""
     said = re.sub(r"\s+", " ", re.sub(r"[^\w\s,.'-]", " ", str(said))).strip(" ,.")[:80]
     if not said:
         raise Trouble("I need the name of a town.")
@@ -110,15 +236,19 @@ async def find_place(said):
         if len(words) > 2:
             tries.append((" ".join(words[:-2]), " ".join(words[-2:])))
     for name, region in tries:
-        data = await get_json("https://geocoding-api.open-meteo.com/v1/search", {"name": name, "count": 10, "language": "en"}, keep=86400 * 30)
+        data = await get_json("https://geocoding-api.open-meteo.com/v1/search", {"name": name, "count": 100, "language": "en"}, keep=86400 * 30)       # with 10 the town next door is often not among them
         found = data.get("results") or []
         if region:
             want = STATES.get(region.upper().replace(".", ""), region).lower()
             found = [f for f in found if want in (str(f.get("admin1", "")).lower(), str(f.get("country", "")).lower(), str(f.get("country_code", "")).lower())
                      or (want in ("usa", "us", "united states", "america") and f.get("country_code") == "US")]
         if found:
-            f = found[0]
-            others = [] if region else list(dict.fromkeys(o["admin1"] for o in found if o["name"] == f["name"] and o.get("admin1") and o["admin1"] != f.get("admin1") and o.get("country_code") == f.get("country_code")
+            f, near = found[0], 1
+            if home and not region:
+                f = max((o for o in found if o["name"] == f["name"]), key=lambda o: ((o.get("population") or 0) * _near(home, o), o is f))
+                near = _near(home, f)
+                f = f if near > 1 else found[0]
+            others = [] if region or near == 100 else list(dict.fromkeys(o["admin1"] for o in found if o["name"] == f["name"] and o.get("admin1") and o["admin1"] != f.get("admin1") and o.get("country_code") == f.get("country_code")
                                                           and (o.get("population") or 0) > max(5000, (f.get("population") or 0) / 60)))
             return {"name": f["name"], "region": f.get("admin1") or f.get("country") or "", "country": f.get("country_code", ""), "others": others,
                     "lat": round(f["latitude"], 2), "lon": round(f["longitude"], 2), "zone": f.get("timezone") or "America/New_York"}
@@ -133,7 +263,7 @@ async def forecast(place):
         "hourly": "precipitation_probability,weather_code,temperature_2m,apparent_temperature,precipitation,snowfall,wind_gusts_10m,uv_index,is_day",
         "minutely_15": "precipitation,snowfall", "forecast_minutely_15": 24,
         "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,snowfall_sum,sunrise,sunset,uv_index_max",
-        "temperature_unit": "fahrenheit" if us else "celsius", "wind_speed_unit": "mph" if us else "kmh", "precipitation_unit": "inch" if us else "mm"}, keep=600)
+        "temperature_unit": "fahrenheit" if us else "celsius", "wind_speed_unit": "mph" if us else "kmh", "precipitation_unit": "inch" if us else "mm"}, keep=600, old_ok=3600)
     data["us"] = us
     return data
 
@@ -198,7 +328,7 @@ async def news(topic="", count=5):
     else:
         url, params = "https://news.google.com/rss/search", {"q": topic + " when:4d", "hl": "en-US", "gl": "US", "ceid": "US:en"}
     try:
-        items = ET.fromstring(await get(url, params, keep=900)).iter("item")
+        items = ET.fromstring(await get(url, params, keep=900, old_ok=6 * 3600)).iter("item")
     except ET.ParseError:
         raise Trouble("The news page is unreadable right now.") from None
     lines, seen = [], []
@@ -308,7 +438,7 @@ async def sports(what, zone):
     if league:
         league = ALIAS.get(league, league)
         if league == "nhl":
-            data = await get_json("https://api-web.nhle.com/v1/score/now", keep=60)
+            data = await get_json("https://api-web.nhle.com/v1/score/now", keep=60, old_ok=300)            # "still playing" is soon wrong
             lines = []
             for g in data.get("games", [])[:9]:
                 a, h = g["awayTeam"], g["homeTeam"]
@@ -319,24 +449,25 @@ async def sports(what, zone):
                     lines.append("%s %s, %s %s (%s)" % (a["name"]["default"], a.get("score", 0), h["name"]["default"], h.get("score", 0), "final" if g.get("gameState") in ("OFF", "FINAL") else "still playing"))
             if lines:
                 return "NHL: " + "; ".join(lines) + "."
-        lines = []
-        for day in (now, now - dt.timedelta(days=1)):
-            data = await get_json(SPORTS + "eventsday.php", {"d": day.strftime("%Y-%m-%d"), "l": BOARDS[league]}, keep=120)
-            lines += [_score(e, zone) for e in data.get("events") or []]
-        heads = await news(league + " scores", 3)
+        board = lambda day: get_json(SPORTS + "eventsday.php", {"d": day.strftime("%Y-%m-%d"), "l": BOARDS[league]}, keep=120, old_ok=600)
+        *boards, heads = await asyncio.gather(board(now), board(now - dt.timedelta(days=1)), news(league + " scores", 3))
+        lines = [_score(e, zone) for data in boards for e in data.get("events") or []]
         text = "%s games I can see (not all of them): %s. " % (league.upper() if len(league) < 5 else league.title(), "; ".join(lines)) if lines else ""
         return text + "Headlines: " + "; ".join(heads) + "."
     if not said:
         raise Trouble("I need a team or a league, like the NFL.")
     known = find_team(said, now.month)
     name = known[0] if known else said
+    heads = asyncio.ensure_future(news(name + " final score", 3)) if known else None             # they come from another house, so they can be on their way meanwhile
+    if heads:
+        heads.add_done_callback(lambda job: job.cancelled() or job.exception())                  # and when nobody needs them in the end, that is no trouble
     data = await get_json(SPORTS + "searchteams.php", {"t": name}, keep=86400 * 7)
     teams = sorted(data.get("teams") or [], key=lambda t: difflib.SequenceMatcher(None, str(t.get("strTeam")).lower(), name.lower()).ratio(), reverse=True)
     lines = []
     if teams:
         t = teams[0]
         name = t["strTeam"]
-        last, following = await asyncio.gather(get_json(SPORTS + "eventslast.php", {"id": t["idTeam"]}, keep=120), get_json(SPORTS + "eventsnext.php", {"id": t["idTeam"]}, keep=600), return_exceptions=True)
+        last, following = await asyncio.gather(get_json(SPORTS + "eventslast.php", {"id": t["idTeam"]}, keep=120, old_ok=600), get_json(SPORTS + "eventsnext.php", {"id": t["idTeam"]}, keep=600), return_exceptions=True)
         if isinstance(last, dict) and last.get("results"):
             lines.append("Latest home game: %s." % _score(last["results"][0], zone))
         if isinstance(following, dict) and following.get("events"):
@@ -344,7 +475,7 @@ async def sports(what, zone):
     elif not known:
         raise Trouble("I can't find a team called %s." % said)
     try:
-        lines.append("Headlines, which often have the newest score: " + "; ".join(await news(name + " final score", 3)) + ".")
+        lines.append("Headlines, which often have the newest score: " + "; ".join(await (heads or news(name + " final score", 3))) + ".")
     except Trouble:
         pass
     also = known[2] if known else []
@@ -369,16 +500,17 @@ def moon(now):
     return MOON[int(angle / 45 + 0.5) % 8], round((1 - math.cos(math.radians(angle))) * 50), days
 
 
-async def space_station():
-    data = await get_json("https://api.wheretheiss.at/v1/satellites/25544", keep=5)
+async def space_station(seconds=4):
+    begin = time.monotonic()
+    data = await get_json("https://api.wheretheiss.at/v1/satellites/25544", keep=5, old_ok=False)
     lat, lon = data["latitude"], data["longitude"]
-    try:
-        spot = await get_json("https://api.wheretheiss.at/v1/coordinates/%.2f,%.2f" % (lat, lon), keep=5)
-        code = spot.get("country_code", "??")
-    except Trouble:
-        code = "??"
-    where = "over country code %s" % code if code not in ("??", "", None) else "over the ocean"
-    return "The space station is %s right now, at %d degrees %s, %d degrees %s, about %d miles up, moving at %s miles an hour." % (
+    try:                                                   # this service is slow, 2 to 4 seconds for each question: the country is nice to have, but not worth a long silence
+        spot = await asyncio.wait_for(get_json("https://api.wheretheiss.at/v1/coordinates/%.2f,%.2f" % (lat, lon), keep=5, old_ok=False), max(0.5, seconds - (time.monotonic() - begin)))
+        code = spot.get("country_code") or "??"
+        where = "over the ocean " if code == "??" else "over country code %s " % code
+    except (Trouble, asyncio.TimeoutError):
+        where = ""                                         # nobody knows: then it says nothing about it
+    return "The space station is %sright now, at %d degrees %s, %d degrees %s, about %d miles up, moving at %s miles an hour." % (
         where, abs(round(lat)), "north" if lat >= 0 else "south", abs(round(lon)), "east" if lon >= 0 else "west",
         round(data["altitude"] / 1.609), "{:,}".format(round(data["velocity"] / 1.609 / 100) * 100))
 

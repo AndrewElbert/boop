@@ -92,6 +92,7 @@ public:
     bool says_heard() const { return says_heard_; }
     bool busy() const { return overlay_ != nullptr; }
     void whole();                                           // a new screen that is only just coming is there at once: something else needs the glass
+    bool hides() const { return wipes_ && shown_.x1 == shown_.x2; }        // there is a new screen, and nobody has seen anything of it yet. The next picture should come at once
     int where() const { return now_ ? now_->where() : 0; }
     bool moves() const { return slide_ > 0 || sheet_ > 0 || (now_ && now_->moves()); }          // for a moment there is much to paint: the device may give it more of its time
     Ink glow() const { const Ink c = now_ && !overlay_ ? now_->glow() : 0; return c ? c : life.glow(); }
@@ -127,8 +128,9 @@ private:
     float rest_ = 0, second_ = 0, says_t_ = 0, slide_ = 0, answer_ = 0;
     int slide_way_ = 0, sheet_way_ = 0;
     lv_area_t shown_ = {0, 0, WIDE_PX - 1, HIGH_PX - 1};    // a new screen is uncovered from one side: this much of it is on the glass
-    bool wipes_ = false, paints_ = false;
-    void uncover(bool begins = false);
+    bool wipes_ = false, paints_ = false, made_ = false;    // made: in this very picture
+    void hide();
+    void uncover();
     static void only_shown(lv_event_t* e);
     float sheet_ = 0, pop_y_ = 0, pop_k_ = 0;               // from 1 to 0 while a pop-up comes or goes (its way: -1 at the top, 1 at the bottom); place and size of its face
     bool grows_ = false;                                    // it opened over the big face, so that face makes room, and there is never a second one

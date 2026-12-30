@@ -1,0 +1,85 @@
+diff --git a/include/exec/helper-gen.h.inc b/include/exec/helper-gen.h.inc
+index c74d86e..5580b34 100644
+--- a/include/exec/helper-gen.h.inc
++++ b/include/exec/helper-gen.h.inc
+@@ -106,5 +106,5 @@ static inline void glue(gen_helper_, name)(dh_retvar_decl(ret)          \
+     dh_arg_decl(t7, 7), dh_arg_decl(t8, 8))                             \
+ {                                                                       \
+-    tcg_gen_call8(&glue(helper_info_, name),                            \
++    tcg_gen_call8(glue(helper_info_, name).func,                        \
+                   &glue(helper_info_,name), dh_retvar(ret),             \
+                   dh_arg(t1, 1), dh_arg(t2, 2), dh_arg(t3, 3),          \
+diff --git a/target/xtensa/fpu_helper.c b/target/xtensa/fpu_helper.c
+index f2d212d..1aa8522 100644
+--- a/target/xtensa/fpu_helper.c
++++ b/target/xtensa/fpu_helper.c
+@@ -263,4 +263,16 @@ float32 HELPER(mksadj_s)(CPUXtensaState *env, float32 v)
+ }
+ 
++float32 HELPER(recip0_s)(CPUXtensaState *env, float32 v)
++{
++    xtensa_use_first_nan(env, env->config->use_first_nan);
++    return float32_div(float32_one, v, &env->fp_status);
++}
++
++float32 HELPER(rsqrt0_s)(CPUXtensaState *env, float32 v)
++{
++    xtensa_use_first_nan(env, env->config->use_first_nan);
++    return float32_div(float32_one, float32_sqrt(v, &env->fp_status), &env->fp_status);
++}
++
+ uint32_t HELPER(ftoi_d)(CPUXtensaState *env, float64 v,
+                         uint32_t rounding_mode, uint32_t scale)
+diff --git a/target/xtensa/helper.h b/target/xtensa/helper.h
+index ad291c8..577ce4b 100644
+--- a/target/xtensa/helper.h
++++ b/target/xtensa/helper.h
+@@ -88,4 +88,6 @@ DEF_HELPER_3(mkdadj_s, f32, env, f32, f32)
+ DEF_HELPER_2(mksadj_d, f64, env, f64)
+ DEF_HELPER_2(mksadj_s, f32, env, f32)
++DEF_HELPER_2(recip0_s, f32, env, f32)
++DEF_HELPER_2(rsqrt0_s, f32, env, f32)
+ DEF_HELPER_4(ftoi_d, i32, env, f64, i32, i32)
+ DEF_HELPER_4(ftoui_d, i32, env, f64, i32, i32)
+diff --git a/target/xtensa/translate.c b/target/xtensa/translate.c
+index b511e86..9325013 100644
+--- a/target/xtensa/translate.c
++++ b/target/xtensa/translate.c
+@@ -7099,4 +7099,24 @@ static void translate_mkdadj_s(DisasContext *dc, const OpcodeArg arg[],
+ }
+ 
++static void translate_recip0_s(DisasContext *dc, const OpcodeArg arg[],
++                               const uint32_t par[])
++{
++    OpcodeArg arg32[2];
++
++    get_f32_o1_i1(arg, arg32, 0, 1);
++    gen_helper_recip0_s(arg32[0].out, tcg_env, arg32[1].in);
++    put_f32_o1_i1(arg, arg32, 0, 1);
++}
++
++static void translate_rsqrt0_s(DisasContext *dc, const OpcodeArg arg[],
++                               const uint32_t par[])
++{
++    OpcodeArg arg32[2];
++
++    get_f32_o1_i1(arg, arg32, 0, 1);
++    gen_helper_rsqrt0_s(arg32[0].out, tcg_env, arg32[1].in);
++    put_f32_o1_i1(arg, arg32, 0, 1);
++}
++
+ static void translate_mksadj_d(DisasContext *dc, const OpcodeArg arg[],
+                                const uint32_t par[])
+@@ -7324,4 +7344,12 @@ static const XtensaOpcodeOps fpu_ops[] = {
+         .translate = translate_mkdadj_s,
+         .coprocessor = 0x1,
++    }, {
++        .name = "recip0.s",
++        .translate = translate_recip0_s,
++        .coprocessor = 0x1,
++    }, {
++        .name = "rsqrt0.s",
++        .translate = translate_rsqrt0_s,
++        .coprocessor = 0x1,
+     }, {
+         .name = "mksadj.d",

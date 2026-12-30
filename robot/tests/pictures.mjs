@@ -2,7 +2,7 @@
 //
 //   node tests/pictures.mjs DIR --states [NAME ...]          the situations of the window about Boop (it starts tests/monitor_states.py for as long as it needs it)
 //   node tests/pictures.mjs DIR name=URL [name=URL ...]      any other page
-//   --size 480x788    --night    --click SELECTOR (may stand there more than once)    --wait MILLISECONDS after the clicks    --run "SOME SCRIPT" in the page, before the clicks
+//   --size 384x560    --night    --click SELECTOR (may stand there more than once)    --wait MILLISECONDS after the clicks    --run "SOME SCRIPT" in the page, before the clicks
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const args = process.argv.slice(2), here = dirname(fileURLToPath(import.meta.url)), out = args.shift(), clicks = [], pages = [], names = [];
-let [w, h] = [480, 788], night = false, wait = 400, run = "", states = false, server = null;
+let [w, h] = [384, 560], night = false, wait = 400, run = "", states = false, server = null;
 while (args.length) {
   const a = args.shift();
   if (a === "--size") [w, h] = args.shift().split("x").map(Number);

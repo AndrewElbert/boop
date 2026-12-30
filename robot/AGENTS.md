@@ -22,11 +22,11 @@ Run every command in this folder. The seconds are for this Mac when it is not bu
 | reminders, alarms, times ("every other Friday") | the first 20 lines of `times.py`, `clock.py`, `watch.py` | the same | `./robot test times watch day panel`, 40 s |
 | change the phone page or the big screen | [android/README.md](android/README.md), chapters 4 and 5 (every message and button) | `app/remote.html`, `app/screen.html`, `remote.py` | `./robot test pages remote phone_doc`, 15 s |
 | change Boop's face or a screen | [boop/README.md](boop/README.md) | `boop/src/`, `panel.py` | `boop/build.sh && node boop/tools/check.mjs`, 25 s. Then look at pictures |
-| make the screens faster | [boop/README.md](boop/README.md), "How a picture gets to the glass", then [docs/tried.md](docs/tried.md): what the real chip says | `boop/src/scene.cpp`, `ui.cpp` | `boop/firmware/simulate.sh count` before and after, 100 s each |
+| make the screens faster | [boop/README.md](boop/README.md), "How a picture gets to the glass", then [docs/tried.md](docs/tried.md): what the real chip says | `boop/src/scene.cpp`, `ui.cpp` | `boop/firmware/simulate.sh slow` before and after, 100 s each |
 | change the program on the chip | [boop/firmware/README.md](boop/firmware/README.md) | `boop/firmware/` | `boop/firmware/simulate.sh`, then the tests named there |
-| put a new version on the robot | [docs/health.md](docs/health.md), "Before a program goes on" | `trials.py` | `boop/firmware/test.sh`, 7 minutes, in the background |
+| put a new version on the robot | [docs/health.md](docs/health.md), "Before a program goes on" | `trials.py` | `boop/firmware/test.sh`, 8 minutes, in the background |
 | make him healthier: speed, memory, crashes, tools that fail; or you come by on a schedule | [docs/health.md](docs/health.md), then [docs/tried.md](docs/tried.md) | `health.py`, `trials.py`, `dashboard.py` | `./robot test health trials`, 15 s |
-| change the window about him on the Mac | [docs/health.md](docs/health.md), "The window on this Mac" | `monitor.py`, `app/monitor.html`, `app/monitor.swift` | `./robot test monitor pages remote`, 20 s, then `node tests/pictures.mjs DIR --states`, 15 s, and look |
+| change the widget about him on the Mac | [docs/health.md](docs/health.md), "The widget on this Mac" | `monitor.py`, `app/monitor.html`, `app/monitor.swift` | `./robot test monitor pages remote`, 20 s, then `node tests/pictures.mjs DIR --states`, 15 s, and look |
 | know how he behaves on the real robot | [boop/firmware/FIRST-START.md](boop/firmware/FIRST-START.md) | | `./robot pulse`, `./robot health` |
 | build the Android app | [android/README.md](android/README.md) | `android/` | `./robot test phone_doc`, and its practice server |
 | texts: jokes, restaurants, quotes, first aid, the personality | [docs/brain.md](docs/brain.md), "Texts" | `content/`, `app/character.txt` | `./robot test texts spots morning places`, 15 s |
@@ -46,12 +46,12 @@ Run every command in this folder. The seconds are for this Mac when it is not bu
 | `./robot again` | 5 | **the running brain keeps the old code until you do this.** Is it off? `./robot start --no-stage`. Without `--no-stage` macOS asks the owner about Bluetooth |
 | `./robot status` | 1 | is everything connected? Which app is open on the robot? |
 | `./robot health` | 1 | how he is, part by part, and what is worth a repair. `./robot health crash`: which line of the program crashed. `./robot pulse`: his last half hour |
-| `./robot monitor` | 3 | opens the window about him that stays on this Mac's screen, and starts it anew after a change. `./robot monitor off` ends it for good |
-| `./robot trial` | 1 | which change is being watched, what was tried, what is left of today's budget |
+| `./robot monitor` | 3 | opens the widget about him that stays on this Mac's screen, and starts it anew after a change. `./robot monitor off` ends it for good |
+| `./robot trial` | 1 | which change is being watched, what was tried, how many tries failed |
 | `boop/build.sh` | 5 to 10 | screens for the browser. `boop/web/boop.wasm` is in Git: build it and commit it together with the sources |
 | `node boop/tools/check.mjs` | 15 | plays with all screens. Prints only what is wrong. `node boop/tools/check.mjs hands` runs one part |
 | `node boop/tools/shoot.mjs DIR` | 5 | 62 pictures of all screens (`DIR night`: the dark colors). Then `~/homelab/tools/drawing/venv/bin/python -I boop/tools/sheet.py DIR all.png`, and look at it |
-| `boop/firmware/simulate.sh` | 60 | the same screens on a simulated chip (needs Docker). `count`: how much work, 100 s. `alive`: everything at once, 140 s |
+| `boop/firmware/simulate.sh` | 60 | the same screens on a simulated chip (needs Docker). `count`: how much work, `slow`: how long a picture takes with his slow memory, 100 s each. `alive`: everything at once, 140 s. `talk`: he speaks, 60 s |
 | `boop/firmware/build.sh` | 90 | the program for the real chip. Four minutes when a setting or a header of LVGL changed. It installs nothing |
 
 **In a Git worktree** `./robot test`, `map` and `safe-to-commit` work on the files of that copy, `status`, `log`, `health` and `trial` ask the real brain, and everything that would touch the brain or the robot refuses.
@@ -60,6 +60,7 @@ Run every command in this folder. The seconds are for this Mac when it is not bu
 ## Never
 
 1. **A program goes on the robot with `./robot trial program`, and in no other way** (`--for new` when it brings something new). It checks the tests, says NO while somebody needs him (then try again later), compares his numbers and takes back what is worse. The owner allowed that at any time.
+   **Don't wait for a better hour:** what you build with the owner goes on as soon as it is tested, also while the one before is still being watched ([docs/health.md](docs/health.md), "Together with the owner"). Only a visit on a schedule has a budget.
    `./robot original` (M5Stack's program back) only when they ask. Never `idf.py flash`, `otatool.py`, or erasing its whole memory: its Wi-Fi, its number and its place in the cloud would be gone.
 2. **Never unbind the robot** in the app StackChan World. Never turn its head by hand.
 3. **Never show a key:** `secrets/`, `data/*.key`, the link and the code of the phone page, the access point address, `backups/`. Not in a log, a test, a commit or an answer.

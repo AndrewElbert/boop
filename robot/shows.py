@@ -1,4 +1,4 @@
-"""shows.py - small shows for the robot while its DANCE app is open. This Mac makes the sound, the robot moves to it.
+"""shows.py - small shows while his DANCE app is open: this Mac plays, he moves to it.
 
   await perform(stage, "magic")                one show from start to end; it always ends calm
   await perform(stage, "birthday", "Grandma")  some shows take a name; stop=asyncio.Event() ends one early
@@ -876,6 +876,13 @@ class Puppet:
 
     def __init__(self, stage):
         self.stage, self.touched, self.base, self.light = stage, -1e9, "neutral", None     # light: what a person chose
+        self.doing = None                           # what the idle life is in the middle of
+
+    def taken(self):
+        """Somebody has the remote now. The idle life stops at once: a look around that had begun could still turn the head away from where they had just put it."""
+        self.touched = _clock()
+        if self.doing:
+            self.doing.cancel()
 
     @property
     def free(self):
@@ -883,7 +890,7 @@ class Puppet:
 
     async def set(self, yaw=None, pitch=None, feel=None, light=None):
         """Degrees (yaw plus = to the left of whoever looks at the robot), a face name, and a colour, a pair of colours, or "auto"."""
-        self.touched = _clock()
+        self.taken()
         if self.stage.mood == "asleep" and not self.stage.busy:
             await self.stage.feel(self.base)
         if yaw is not None or pitch is not None:
@@ -896,7 +903,7 @@ class Puppet:
                 await self.stage.lights(*self.light, seconds=0.25)
 
     async def say(self, text, style="beep"):
-        self.touched = _clock()
+        self.taken()
         if self.stage.mood != self.base:            # not in the middle of a yawn
             await self.stage.feel(self.base)
         await speak(self.stage, text, style)
@@ -922,13 +929,14 @@ class Puppet:
             else:
                 kind = random.choices((self._look, self._ponder, self._mood, self._wiggle, self._yawn, self._sneeze), (60, 10, 14, 6, 5, 3))[0]
                 work = kind()
-            task = asyncio.ensure_future(work)
+            task = self.doing = asyncio.ensure_future(work)
             try:
                 while not task.done():
                     await asyncio.wait([task], timeout=0.1)
                     if not self.free:
                         break
             finally:
+                self.doing = None
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
 

@@ -13,7 +13,7 @@ Contents: [One question from start to end](#one-question-from-start-to-end) · [
 2. `link.py` holds the line to the cloud and answers `tools/call` with `Powers.call(name, arguments)`.
 3. `Powers.call` finds the method, turns the arguments into the right types (the cloud sends numbers as text, lists instead of words, or leaves things out), waits at most `seconds`,
    and cuts the answer to about 1,000 bytes. It never raises: the cloud always gets a sentence.
-4. The method returns **text for a language model, not for a person**: facts, and what to do with them. "Tell them only what they asked for, in one or two sentences."
+4. The method returns **text for a language model, not for a person**: facts, and what to do with them. "Tell them only what they asked for, in one or two sentences." A tool that did nothing says so first ("Nothing was changed"), or the model tells the good news anyway: once he said "Timer cancelled!", and it still ran. What an action means, `words.which_action` knows, from a fixed list and never by likeness.
 5. Everybody in `powers.listeners` hears about the call. `remote.py` uses that to open the matching page on Boop's screens (`panel.PAGE_OF`).
 
 ## An old tool should know more
@@ -87,11 +87,16 @@ The brain thinks, the chip only shows. `panel.py` makes one small message for ea
 1. `panel.py`: a function that returns `{"t": "subject", ...}`, and a place in `everything()`. Every text through `clip(text, size)`, with the size of the box in `know.h` (bytes, with one for the end).
 2. `boop/src/know.h`: the box. `boop/src/read.cpp`: fill it. `boop/src/pages.cpp` or `weekend.cpp`: draw it.
 3. A command back from the screen (`{"do": ...}`) is a method `do_...` in `remote.py` and a word in `Remote.MAY`.
-4. `tests/test_panel.py` reads both programs and fails when a name is missing on one side. Then `boop/build.sh`, `node boop/tools/check.mjs`, pictures. More in [../boop/README.md](../boop/README.md).
+4. While he speaks, his chip has the least time, so nothing goes out then that can wait (`_waits` in `remote.py`). A new message waits, too, unless `_waits` names it.
+5. `tests/test_panel.py` reads both programs and fails when a name is missing on one side. Then `boop/build.sh`, `node boop/tools/check.mjs`, pictures. More in [../boop/README.md](../boop/README.md).
 
 ## Asking the internet
 
-- Always `web.get`, `web.get_json`: they remember answers, give up after a few seconds, and hand back an old answer when the new one fails. Tests replace them (`pretend.NET`).
+- Always `web.get`, `web.get_json`: they remember answers, give up after a few seconds, and hand back an old answer when the new one fails (`old_ok` says how old it may be; never for trains). Tests replace them (`pretend.NET`).
+- Slow is the first question to a website: the name, the line and the keys take longer than the answer. So `web.py` keeps a line open for 55 seconds. A website hangs up when nobody asks: the events' list after 5 seconds, the MBTA after 60, Open-Meteo after 75.
+- What people ask for most is already on its way when he hears his name: the weather, the warnings, their own trains, and the weather of the town that they asked about last (`powers.py`).
+- A town without a state is the one next door (`find_place` in `web.py`): the service only knows which one is the biggest, and for Quincy it says Illinois.
+- Who makes people wait? `./robot log 2000 | grep "he speaks"` says for each answer how long it took, and how much of that was the cloud, and how much a tool. Compare an old way and a new one in turns, not one after the other: a website remembers what it was just asked.
 - Only free services without an account or a key. What leaves the house is the question, never a name, an address or who asked. Say it at the top of the module.
 - Known moods: the MBTA allows 20 questions a minute without a key. Wikidata and Wikipedia sometimes say "too busy" in an answer that looks good (`get_json` knows). ListenBrainz was down for hours on
   2026-12-28 (`spotify.py` has two other ways). OpenStreetMap wants one question a second and is often slow. macOS's own `/usr/bin/curl` and Python 3.9 know old certificates: never switch the check off,
@@ -103,7 +108,7 @@ The brain thinks, the chip only shows. `panel.py` makes one small message for ea
 - `room.py` decides, `audio.py` plays. `await room.say(text, style)`, `await room.effect(name)`. Never call `afplay` or `say` yourself: two voices would overlap, and many players at once stop `coreaudiod`.
 - Songs and calm sounds get quiet while somebody talks (`duck`), glide back, and fade at bedtime.
 - `ROBOT_SILENT=1` keeps the timing and makes no noise. All tests set it.
-- Effects and calm sounds are computed by `synth.py`. After a change raise `VERSION`, or the old file stays.
+- Effects and calm sounds are computed by `synth.py`. After a change raise `VERSION`, or the old file stays. What is missing is made two minutes after the brain's start (`sounds` in `service.py`), so nobody has to wait for it.
 - The voices are those of macOS. The robot wakes best to the voice Moira saying "Hi, Stack Chan" (`style="call"`). Samantha and Daniel were not understood.
 - In a text for the Mac's voice a line break is a pause.
 
@@ -163,7 +168,7 @@ NET["api.open-meteo.com"] = sky(NOW[0], rain=[(1, 3)])             # what "the i
 - Test from both sides: what a rule has to catch, and what it has to leave alone ("stop the music" is an order, "Don't Stop Believin'" is a song).
 - `tests/test_panel.py` also plays with the screen program itself, in Node. `tests/pretend_spotify.py` is a Spotify without an account.
 - With the word `online` some tests ask the real services once: `tests/test_mbta.py online`.
-- `tests/talk.py "What's the weather?"` speaks to the real robot, **out loud**. Only with the owner's go.
+- `tests/talk.py "What's the weather?"` speaks to the real robot, **out loud**. Only with the owner's go. It also says how long each answer took. The same questions before and after a new program show what it brought.
 
 ## Which file does what
 
@@ -181,8 +186,11 @@ NET["api.open-meteo.com"] = sky(NOW[0], rain=[(1, 3)])             # what "the i
 | `memory.py`, `soul.py`, `morning.py`, `sums.py`, `words.py` | facts and people · moods, levels, dreams · the words for the day · exact numbers · names, jokes, `fit`, `closest` | `powers`, `morning`, `texts` |
 | `room.py`, `audio.py`, `synth.py`, `spotify.py`, `cover.py`, `app/*.swift` | everything one can hear, and the album's picture | `sound`, `audio`, `spotify` |
 | `health.py`, `trials.py`, `dashboard.py`, `app/health.html` | watches Boop and the brain, without a model · every change is a trial with an end and a way back · the page about his health ([health.md](health.md)) | `health`, `trials`, `pages` |
-| `monitor.py`, `app/monitor.html`, `app/monitor.swift` | the window about him that is always open on this Mac: the words, the page, the Mac app around it ([health.md](health.md), "The window on this Mac") | `monitor`, `pages`, `remote` |
+| `monitor.py`, `app/monitor.html`, `app/monitor.swift` | the widget about him that is always on this Mac's screen: the words, the page, the Mac app around it ([health.md](health.md), "The widget on this Mac") | `monitor`, `pages`, `remote` |
 | `stage.py`, `shows.py`, `director.py` | head, face and lights over Bluetooth, the shows | `stage`, `director` |
+| `boop/firmware/robot/voice.h`, `bridge.h`, `called.h`, `boop/firmware/stackchan.patch` | not a part of the brain: Boop's own voice and his talks with the cloud, on his chip ([firmware/README](../boop/firmware/README.md), "His voice") | `voice` |
+| `boop/firmware/components/boop/quick_math.h` | not a part of the brain: the waves in his pictures, worked out quickly on his chip | `waves` |
+| `boop/src/` | not a part of the brain: his screens. `wild` plays mad days on them, with a watchdog for the memory (20 s, `tests/test_wild.py 500` for 500 days) | `panel`, `wild` |
 | `pocket.py` | messages to the phone (ntfy, switched off) | `places` |
 | `store.py` | the notebook on the disk, and the clock (`now()`) | all |
 | `phrases.py` | jokes, cheers, and the plain ways to say a time | `times`, `texts` |

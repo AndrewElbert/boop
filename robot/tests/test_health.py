@@ -2,7 +2,7 @@
 import asyncio, gzip, json, logging, re, subprocess, threading, time
 from pathlib import Path
 from pretend import check, done, has
-from pretend_boop import FEW, GOOD, NOON, World
+from pretend_boop import FEW, GOOD, NOON, World, talk
 import dashboard, health, trials
 
 # ---------------------------------------------------------------- watching
@@ -18,6 +18,11 @@ check("the worst comes first", text.index("least free fast memory 9 kB, good is 
 w = World(aaa={"outside": lambda w: 7_000_000 - w.up * 20}); w.go(300); check("a slow leak is found", 60 < w.number("leak") < 80, w.number("leak"))
 w = World(aaa={"stacks": [3000, 3900, 2200, 5000, 0, 700, 300], "dma_low": 1300}); w.go(20); v = w.trials.present(); check("before the voice runs, its tasks say nothing", v["stack"][0] == 2200 and "voice" not in v and v["wire"][0] == 1.27, v)
 w.play["stacks"] = [3000, 3900, 2200, 5000, 9000, 700, 300]; w.go(20); v = w.trials.present(); check("M5Stack's tasks are counted apart, so a program that reports more of them does not look worse", v["stack"][0] == 2200 and v["voice"][0] == 300, v)
+w = World(aaa={"talk": talk()}); w.go(4); check("48 seconds of his voice say nothing yet", "holes" not in w.trials.present())
+w.go(4); v = w.trials.present(); check("a voice without holes is good", (v["holes"], v["reply"], v["call"]) == ((0, 84), (2, 14), (.9, 7)) and dict((a[0], a[1]) for a in health.judge(v))["line"] == "good", v)
+w = World(aaa={"talk": talk(holes=1, felt=3000)}); w.go(20); text = health.report(w.h, w.trials); check("a choppy one is not, and it says where to look", w.number("holes") == 5 and has(text, "holes in his voice 5 a minute (bad)", "until he answers 3 s (watch)", "voice.h"), text)
+w = World(aaa={"talk": lambda w: talk(holes=2, spoke=2000) if w.n % 10 else talk(spoke=60000)}); w.go(20); check("a hole counts for the time he really spoke, not for each minute the same", 13 < w.number("holes") < 15, w.number("holes"))
+w = World(aaa={"talk": dict(talk(), felt=-1, opening=-1, opened=0)}); w.go(20); check("what he could not measure is not zero", "reply" not in w.trials.present() and "call" not in w.trials.present(), w.trials.present())
 w = World(aaa={"crash every": 90}); w.go(400); check("crashes are counted, and each only once", w.number("crashes") == w.crashes == 4, (w.crashes, w.number("crashes")))
 w = World(); w.go(60); w.t += 7200; w.up = 30; w.go(60); check("switched off for two hours: nobody's fault", w.number("silence") == 0, w.number("silence"))
 w = World(); w.go(60); w.on = False; w.go(40); w.on = True; w.go(60); check("his line was away for forty minutes: that counts", 20 < w.number("silence") < 30, w.number("silence"))

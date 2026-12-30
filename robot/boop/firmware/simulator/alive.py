@@ -7,6 +7,7 @@ another program lived there now; ten quiet seconds and a polite goodbye; a long 
 import asyncio
 import json
 import random
+import socket
 import subprocess
 import sys
 import time
@@ -24,7 +25,7 @@ import * as s from "{boop}/tools/sample.mjs";
 console.log(JSON.stringify([...s.SAMPLE, s.TIMERS, s.TROUBLE, s.WORDS, s.QUIET, ...[0, 1, 2].flatMap(i => [s.cover(i), s.song(i)]), {{t: "ring", id: "r1", what: "Pasta", kind: "timer"}}, {{t: "ring", id: ""}},
   {{t: "mail", id: "7", to: "Sam", from: "Robin", text: "Dinner is in the oven."}}, {{t: "note", text: "Nothing wrong"}}, ...["Face", "Words", "Trains", "Weather", "Today", "Timers", "Weekend", "Food", "Music"].map(page => ({{t: "show", page}}))]))"""],
     check=True, capture_output=True, text=True).stdout)
-NEWS += [{"t": "tune", "step": [25, 15, 60], "share": [80, 60, 95], "light": [40, 90]}, {"t": "tune"}]           # for the robot itself: components/boop/tune.h
+NEWS += [{"t": "tune", "step": [25, 15, 60], "share": [80, 60, 95], "light": [40, 90], "patience": [500, 8, 1]}, {"t": "tune"}]           # for the robot itself: components/boop/tune.h
 GARBAGE = ["", "no JSON at all", "{", "[]", "null", "17", '{"t":17}', '{"t":"unknown"}', '{"t":"trains","rows":7}', '{"t":"cover","id":"x","px":"####"}', "[" * 3000, '{"t":"out","rows":[' + ",".join(["{}"] * 900) + "]}", b"bytes", '{"t":"says","text":"' + "\u00e4" * 9000 + '"}']
 visits, seen, wrong = 0, {"commands": 0, "bytes": 0, "messages": 0}, []
 
@@ -85,7 +86,21 @@ async def entertain(c, mine):
         await c.close(4401, "wrong key")
 
 
+def free():
+    """Is the door that the simulated chip knows free?"""
+    with socket.socket() as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind(("127.0.0.1", PORT))
+        except OSError:
+            return False
+    return True
+
+
 async def main():
+    while not free():                                                           # its number is built into the simulated chip, so only one can test at a time
+        print("somebody else on this Mac is testing right now. I wait for my turn", flush=True)
+        await asyncio.sleep(10)
     async with serve(visitor, "127.0.0.1", PORT, process_request=knock, max_size=8000, compression=None, ping_interval=4, ping_timeout=6):
         p = await asyncio.create_subprocess_exec(
             "docker", "run", "--rm", "--cpus", "3", "-v", f"{work}:/work", "boop-simulator", "timeout", "200", "qemu-system-xtensa", "-nographic", "-machine", "esp32s3", "-m", "8M",

@@ -1,4 +1,5 @@
-"""monitor.py - what the window about Boop says that is always open on this Mac (app/monitor.html, app/monitor.swift).
+"""monitor.py - what the window about Boop says that is always open on this Mac.
+Its page is app/monitor.html, the window itself app/monitor.swift.
 
 A designer and a business person agreed on every word in it, and on one rule: A NUMBER NEVER MAKES THE HEADLINE. The two big words, the color, the word in the menu bar and a notification only
 say what somebody would find who walks over to him, or that it is their turn. However bad a number is, it stays in the small print, which then begins with "But", and behind one button.
@@ -214,6 +215,9 @@ def parts(trials, every=None, silent=False, values=None):
         feel = "His connection dropped %d times in the last hour." % len(broke)
     if not some:
         put("line", "Connection", "unknown", "")
+    elif lines == "good" == health.level("wifi", wifi)[0] and worst(("holes",))[0] in ("watch", "bad"):              # the net looks fine, but people hear that something is wrong
+        torn = [p for p in h.pulses(now - DAY) if health.talked(p, "holes")] or [{"at": now}]
+        put("line", "Connection", worst(("holes",))[0], ("", "voice has gaps", "voice breaks up"), "But his voice broke off %s today." % times(sum(health.talked(p, "holes") for p in torn)), "The last time was at %s." % clock(torn[-1]["at"]), torn[0]["at"])
     elif RANK[lines] < RANK[health.level("wifi", wifi)[0]]:
         far = statistics.median([p["wifi"] for p in hour if p.get("wifi", 0) < 0 and broke[0] - 120 < p["at"] < broke[-1] + 120] or [wifi])       # when it is strong again, moving him would not help
         put("line", "Connection", lines, ("", "drops at times", "drops a lot"), "But his connection dropped %d times in the last hour." % len(broke),
@@ -432,7 +436,7 @@ CURVES = {                                                  # of each part: its 
     "alive": ("Hours since he last started", "max(json_extract(data, '$.up')) / 3600.0", "hours", "line", None, "longer is better"),
     "line": ("Strength of his Wi-Fi", "avg(json_extract(data, '$.wifi'))", "wifi", "line", (-90, -40), "medium or better is good"),
     "brain": ("Failed lookups per hour", None, "", "bars", (0, 10), "0 is good"),
-    "memory": ("Lowest free memory", "min(json_extract(data, '$.lowest')) / 1024.0", "kB", "line", (0, 60), "25 kB or more is good"),
+    "memory": ("Lowest free memory", "min(json_extract(data, '$.lowest')) / 1024.0", "kB", "line", (0, 100), "25 kB or more is good"),
     "pictures": ("Slowest picture each minute", "avg(case when json_extract(data, '$.up') > 100 and coalesce(json_extract(data, '$.mode'), '') != 'asleep' then json_extract(data, '$.worst') end) / 1000000.0",
                  "seconds", "line", (0, .3), "up to 0.1 seconds is good"),
     "touch": ("How long a touch waits", "sum(json_extract(data, '$.answer') * json_extract(data, '$.touches')) / 1000000.0 / nullif(sum(json_extract(data, '$.touches')), 0)", "seconds", "dots", (0, .3),
@@ -487,18 +491,6 @@ def visits(trials):
     return "Claude checks on him %sat %s." % ("" if time.localtime(at)[:3] == day[:3] else "tomorrow ", clock(at))
 
 
-def next_try(trials):
-    """From when on the brakes allow another program."""
-    from trials import KINDS, PUT
-    now, k = trials.now(), KINDS["program"]
-    mine = trials.table("kind = 'program' and at > ?", now - DAY)
-    at = max([now] + [t["ended"] + k.pause for t in trials.table("kind = 'program' and ended > ?", now - k.pause)] + ([mine[-k.a_day]["at"] + DAY] if len(mine) >= k.a_day else []))
-    day = time.localtime(at)
-    if not PUT[0] <= day.tm_hour < PUT[1]:
-        at = time.mktime((day.tm_year, day.tm_mon, day.tm_mday + (day.tm_hour >= PUT[1]), PUT[0], 0, 0, 0, 0, -1))
-    return at
-
-
 def numbers(trials, t, values=None):
     """More free memory: 9 kB before, 33 now. 25 is enough."""
     n, old = NUMBERS.get(t["goal"]), t["before"].get("numbers", {}).get(t["goal"])
@@ -534,7 +526,7 @@ def repairs(trials):
     lost = len(trials.failures(now - DAY))
     if last and last["state"] == "undone" and now - last["ended"] < DAY:
         return block("%s taken back at %s" % (names[last["kind"]], clock(last["ended"])), "Somebody took it back by hand." if last["verdict"] == "by hand" else "The test said: %s%s" % (reason(last), ", but the test was wrong." if WRONG in last["note"] else ". The old version runs again."),
-                     "Next version after %s. Failed tries: %d of %d." % (to_come(next_try(trials), now), lost, IN_ALL) if next_try(trials) > now else "Failed tries: %d of %d." % (lost, IN_ALL))
+                     "Failed tries: %d of %d." % (lost, IN_ALL))
     if last and last["state"] == "kept" and now - last["ended"] < DAY:
         return block("%s kept at %s" % (names[last["kind"]], clock(last["ended"])), numbers(trials, last), "The test said: %s. This version stays." % ("better" if last["verdict"] == "better" else "nothing got worse"))
     return block("No new version on trial", visits(trials), change)

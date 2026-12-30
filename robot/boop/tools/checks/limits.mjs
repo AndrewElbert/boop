@@ -6,7 +6,7 @@ import { boop, calm, check, cover, NOW, PICKS, PAGES, QUIET, SAMPLE, song, TIMER
 let b = await boop();
 b.message({ t: "plans", rows: [] }), b.run(1);
 const rest = b.run(30), alive = (b.wasm.pet(1), b.run(3)), talk = (b.wasm.pet(0), b.run(3), b.message({ t: "mode", name: "speaking" }), b.run(5));
-check(`a face at rest sends little to the screen (${(rest * 100).toFixed(1)} % a picture; petting ${(alive * 100).toFixed(0)} %, speaking ${(talk * 100).toFixed(0)} %)`, rest < .12 && alive < .3 && talk < .2, [rest, alive, talk]);     // close to what it is today: a generous limit would not notice when it gets four times worse
+check(`a face at rest sends little to the screen (${(rest * 100).toFixed(1)} % a picture; petting ${(alive * 100).toFixed(0)} %, speaking ${(talk * 100).toFixed(0)} %)`, rest < .12 && alive < .3 && talk < .06, [rest, alive, talk]);     // close to what it is today: a generous limit would not notice when it gets four times worse
 b.message({ t: "mode", name: "idle" }), b.message(TIMERS), b.message(TROUBLE), b.run(.3), b.tap(160, 214);
 for (let round = 0; round < 3; round++) for (const p of PAGES) b.open(p);
 b.open("Face"), b.run(1);
@@ -14,6 +14,49 @@ const before = [b.wasm.kilobytes(), b.wasm.chunks()];
 for (let round = 0; round < 44; round++) for (const p of PAGES) b.message({ t: "show", page: p }), b.run(.05);
 b.open("Face"), b.run(1);
 check("400 screen changes leave nothing behind", b.wasm.kilobytes() === before[0] && b.wasm.chunks() === before[1], [before, b.wasm.kilobytes(), b.wasm.chunks()]);
+
+// ---------------------------------------------------------------- nobody is there, and nothing happens
+// The page about Boop's health looks at the worst picture of every minute. In a quiet one that is a picture in which he breathes: this moves all of his face by half a
+// pixel, and the clock may have a new minute as well. The real one takes a picture every 55 ms awake and every 77 ms asleep
+{
+  const q = await boop(), most = list => list.reduce((a, b) => Math.max(a, b)), big = list => list.filter(s => s > 1 / 3).length / list.length;
+  for (const m of [QUIET, ...["timers", "plans", "notices"].map(t => ({ t, rows: [] }))]) q.message(m);
+  q.run(9);
+  const day = q.shares(600, 55);
+  q.wasm.dark(1), q.shares(30, 77);
+  const night = q.shares(600, 77);
+  const p = v => (v * 100).toFixed(1) + " %", found = [big(day), big(night), most(day), most(night)];
+  check(`in ten quiet minutes hardly any picture paints a third of the glass (${p(found[0])} of them awake, ${p(found[1])} asleep), and none the half of it (${p(found[2])} and ${p(found[3])} at the most)`, found[0] < .06 && found[1] < .01 && found[2] < .5 && found[3] < .5, found);
+}
+
+// ---------------------------------------------------------------- what moves by a pixel at the most may wait for its turn
+// A shape that waits stays where it was, as a whole. An eye once was cut in two for half a second, because the cheek below it was painted earlier. So all of the glass is
+// painted once more after every picture, and no point may change. The other Boop is told to wait for nothing: what waits is there soon if the two mostly look the same
+{
+  const q = await boop(), hasty = await boop(), look = b => new Uint32Array(b.pixels().slice().buffer), same = (a, b) => a.every((v, i) => v === b[i]);
+  let pictures = 0, equal = 0, waited = 0, longest = 0, cut = [];
+  const go = (what, seconds, step, before = () => {}) => {
+    const others = pictures - equal;
+    for (let i = 0; i < seconds * 1000 / step; i++) {
+      for (const x of [q, hasty]) before(x, i), x.shares(step / 1000, step);
+      const was = look(q), alike = same(was, look(hasty));
+      q.wasm.again(), pictures++, equal += alike, waited = alike ? 0 : waited + 1, longest = Math.max(longest, waited);
+      if (!same(was, look(q))) cut.push([what, i]);
+    }
+    return pictures - equal - others;
+  };
+  hasty.wasm.patience(0);
+  for (const x of [q, hasty]) for (const m of [QUIET, ...["timers", "plans", "notices"].map(t => ({ t, rows: [] }))]) x.message(m);
+  go("awake", 30, 55);
+  go("listens", 4, 57, (x, i) => i || x.message({ t: "mode", name: "listening" }));
+  go("speaks", 8, 57, (x, i) => (i || x.message({ t: "mode", name: "speaking" }), x.wasm.loud(i % 23 > 19 ? 0 : .3 + .6 * Math.abs(Math.sin(i * 1.7)))));
+  go("falls asleep", 45, 77, (x, i) => i || (x.message({ t: "mode", name: "idle" }), x.wasm.dark(1)));
+  check(`whatever waits, no shape is ever half old and half new (all of the glass was painted once more after each of ${pictures} pictures)`, !cut.length, cut.slice(0, 9));
+  for (const x of [q, hasty]) x.wasm.dark(0), x.open("Timers");
+  const alone = go("breathes with somebody", 10, 40);
+  check("a big circle that moves by a pixel does not wait when nothing else moves", !alone, alone);
+  check(`and it is painted soon: in ${(equal / pictures * 100).toFixed(0)} % of the pictures nothing waits, and never longer than ${longest} pictures`, equal / pictures > .5 && longest < 25, [equal / pictures, longest]);
+}
 
 // ---------------------------------------------------------------- every text has room: none touches another one, and what matters is never cut off
 {
