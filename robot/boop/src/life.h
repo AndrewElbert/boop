@@ -64,6 +64,8 @@ private:
     float blink_in_ = 2, blink_t_ = -1; int blinks_ = 0;
     float gaze_in_ = 1, gaze_x_ = 0, gaze_y_ = 0;
     float idle_in_ = 20, toss_in_ = 0;
+    float far_in_ = 30, far_t_ = 0, far_long_ = 0, far_x_ = 0, far_y_ = 0;       // a long look: so long until the next one, for how long still and in all, and where to, in degrees of the head
+    float still_ = 0, nod_t_ = 0, nod_ = 0, nod_in_ = 0;                                         // his voice has been silent for so long; a nod: for how long still, how deep, and so long until the next one
     float loud_ = -1, voice_ = 0, vowel_ = 0, syllable_in_ = 0, syllable_ = 0, bars_[5] = {};
     bool finger_ = false, petted_ = false, dark_ = false;
     Tune music_ = SILENT;
@@ -77,6 +79,8 @@ private:
     Feeling choose();
     void greet(Feeling f);                      // what flies around when a feeling starts
     void toss_more(float seconds);
+    void look_far(float seconds);
+    void look_back();
 };
 
 }  // namespace boop

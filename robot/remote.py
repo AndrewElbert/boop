@@ -26,6 +26,7 @@ import sys
 import time
 from pathlib import Path
 
+import dance
 import health
 import monitor
 import outings
@@ -85,7 +86,7 @@ class Remote:
     A page with the role "boop" is the preview of Boop's own screen: it gets the short messages from panel.py instead.
     A page with the role "health" (app/health.html) hears what he does the moment it changes (now), and asks for all the rest with do_health. That answer goes only to the page that asked.
     The role "robot" is the real one. It has a key of its own, which only opens this door, and it may only send what stands in MAY."""
-    MAY = {"cancel", "heard", "snooze", "message", "read", "remind", "music", "volume", "spot", "going", "words", "dreamed", "pulse", "felt"}
+    MAY = {"cancel", "heard", "snooze", "message", "read", "remind", "music", "volume", "spot", "going", "words", "dreamed", "danced", "pulse", "felt"}
 
     def __init__(self, store, room, clock, soul, powers, link, director=None):
         self.store, self.room, self.clock, self.soul, self.powers, self.link, self.director = store, room, clock, soul, powers, link, director
@@ -97,6 +98,9 @@ class Remote:
         self.forecast, self.picks = None, None                                    # the whole forecast, and what is going on this weekend
         self.spotify, self.painted = powers.spotify, ""                           # the songs; the cover that the pages know
         self.spotify.listeners.append(self.changed.set)
+        self.dancer = powers.dancer                               # he dances to a song (dance.py)
+        self.dancer.show, self.dancer.screens = self._boop, self._boops
+        self.dancer.listeners.append(self.changed.set)
         self.sunrise = -1e9                                       # when the words for today were said out loud for the last time
         self.pulses, self.paired_at = collections.deque(maxlen=200), -1e9          # how the robot feels from the inside; when it was told where this Mac lives
         self.health = self.tries = None                           # the notebook of all days (health.py) and what was tried (trials.py), when there is one
@@ -191,6 +195,8 @@ class Remote:
         """While he speaks his chip has the least time, and a message makes him draw the whole page again: what came by itself waits until he has finished, and then only the newest of it goes out.
         Never late: alarms and timers, and what somebody has just asked for (only the big picture of an album is). A turn that the cloud never ends holds nothing up for longer than 45 seconds."""
         n, now = self.nerve, time.monotonic()
+        if self.dancer.now and subject not in ("ring", "timers", "hello"):      # he dances: half a minute in which every picture counts
+            return True
         return n.state == "speaking" and now - n.since < 45 and subject not in ("ring", "timers", "hello") and (now - self.asked > 2 or subject == "cover")
 
     def line_of_boop(self):
@@ -217,12 +223,12 @@ class Remote:
             broadcast(pages, json.dumps(message, ensure_ascii=False))
 
     def welcome(self):
-        import shows
         import stage
         import synth
         from audio import LANGUAGES, STYLES
-        return {"type": "welcome", "name": self.powers.settings.get("name", "Boop"), "shows": [{"id": k, "about": v} for k, v in shows.SHOWS.items()], "faces": list(stage.FACES),
-                "colours": {k: v for k, v in stage.COLOURS.items() if k != "black"}, "styles": [s for s in STYLES if s != "call"] + list(LANGUAGES), "effects": list(synth.EFFECTS), "calm": list(synth.AMBIENT), "talk": list(self.recent)}
+        return {"type": "welcome", "name": self.powers.settings.get("name", "Boop"), "faces": list(stage.FACES),
+                "colours": {k: v for k, v in stage.COLOURS.items() if k != "black"}, "styles": [s for s in STYLES if s != "call"] + list(LANGUAGES), "effects": list(synth.EFFECTS), "calm": list(synth.AMBIENT),
+                "dances": [{k: d[k] for k in ("id", "name", "steps")} for d in dance.DANCES], "talk": list(self.recent)}
 
     def state(self):
         from soul import level_of
@@ -232,8 +238,8 @@ class Remote:
         when = lambda text: dt.datetime.fromisoformat(text).timestamp()
         return {
             "type": "state", "cloud": self.link.state, "cable": self.nerve.attached, "restart": self.nerve.can_restart, "robot": self.nerve.state, "app": self.nerve.app,
-            "stage": self.director.state if self.director else "off", "way": self.nerve.way(), "queued": self.director.queued() if self.director else [],
-            "music": self.room.on(), "volume": self.room.volume, "songs": {"hint": self.spotify.hint(), "picks": [name for _, name in self.spotify.picks(now)],
+            "stage": self.director.state if self.director else "off", "way": self.nerve.way(),
+            "music": self.room.on(), "volume": self.room.volume, "dancing": self.dancer.now["id"] if self.dancer.now else "", "songs": {"hint": self.spotify.hint(), "picks": [name for _, name in self.spotify.picks(now)],
                                                                            "own": [{"name": k, "title": v["title"]} for k, v in self.spotify.book["names"].items()]},
             "reminders": [{"id": i["id"], "kind": i["kind"], "what": i["what"], "at": when(i["at"]), "made": when(i["made"]), "repeat": i["repeat"], "again": say_rule(i["repeat"]), "label": c.label(i, now)} for i in c.waiting()[:40] if i["kind"] != "news"],
             "ringing": [{"id": r["item"]["id"], "what": r["item"]["what"], "kind": r["item"]["kind"]} for r in c.ringing.values() if r["item"]["kind"] != "chat" and not r["heard"].is_set()],
@@ -596,10 +602,32 @@ class Remote:
         elif act == "pause" and self.spotify.playing:
             self.spotify.pause()
         elif act in ("stop", "pause"):
-            return "It is quiet now." if await self.room.stop_music() else "Nothing was playing."
+            return "It is quiet now." if await self.powers.quiet() else "Nothing was playing."
         else:
             problem, name = await self.powers.tune_in(what)
             return "Playing %s." % name if not problem else _sorry(_plain(problem))
+
+    async def do_dance(self, m):
+        """{"name": renegade or corvette}, or {"act": "stop"}"""
+        if _words(m, "act", 10) == "stop":
+            self.dancer.over()
+            return
+        d = self.dancer.which(_words(m, "name", 20)) or _sorry("Boop doesn't know that dance.")
+        problem = self.dancer.trouble()
+        if problem:
+            _sorry(_plain(problem))
+        if self.nerve.awake:
+            _sorry("Somebody talks to Boop right now.")
+        soon = self.dancer.slowly() or "The song begins in a moment."
+        self.keep(self.dancer.perform(d))
+        return "%s, steps by %s. %s" % (d["name"], d["steps"], soon)
+
+    async def do_danced(self, m):
+        """Boop's own screen: somebody has touched him, or said his name. (all: he has danced to the end. Then the song ends by itself, and another screen may still dance.)"""
+        if m.get("all"):
+            self.dancer.finished()
+        else:
+            self.dancer.over()
 
     async def do_playlist(self, m):
         """Keep a playlist under a name ({"name", "link"}), or forget it ({"drop"})."""
@@ -612,19 +640,9 @@ class Remote:
     async def do_volume(self, m):
         self.room.set_volume(_number(m, "level", 0.05, 1.0))
 
-    async def do_show(self, m):
-        from memory import person_name
-        if not self.director:
-            _sorry("There is no stage: the robot's brain was started without Bluetooth.")
-        name = self.director.queue(_words(m, "name", 40), person_name(_words(m, "person", 30)), by="phone")
-        return "Here we go: %s!" % name if self.director.on_stage else "%s is waiting. On the robot: %s, then open DANCE. It starts by itself." % (name.capitalize(), self.nerve.way())
-
-    async def do_endshow(self, m):
-        return "The show is over." if self.director and self.director.end_show() else "No show is running."
-
     def _puppet(self):
-        if not (self.director and self.director.can_talk):
-            _sorry("A show is running." if self.director and self.director.on_stage else "The robot is not on stage. On the robot: %s, then open DANCE." % self.nerve.way())
+        if not (self.director and self.director.on_stage):
+            _sorry("The robot is not on stage. On the robot: %s, then open DANCE." % self.nerve.way())
         return self.director.puppet
 
     async def do_head(self, m):
@@ -759,8 +777,7 @@ class Remote:
 
     async def do_hush(self, m):
         self.clock.stop()
-        if self.director:
-            self.director.end_show()
+        await self.dancer.leave()
         await self.room.hush()
 
     async def do_restart(self, m):

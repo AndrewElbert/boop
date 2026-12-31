@@ -23,6 +23,7 @@ import json
 import logging
 import os
 import re
+import statistics
 import time
 import unicodedata
 from pathlib import Path
@@ -216,6 +217,8 @@ class Spotify:
         self.part, self.sent, self.starting = 1.0, 1.0, False                        # how loud it may be now; what the helper knows about that
         self.recent, self.cover, self.painting, self.denied = [], None, None, ""             # denied: "", FORBIDDEN or ASKING
         self.told = self.begun = 0.0                                                 # when the app said the last time what is on, and that a new list is there
+        self.zeros = collections.deque(maxlen=5)                                     # when this song would have begun, from its last exact answers (seconds since 1970)
+        self.list = ""                                                               # the list that the brain has started last: after a dance it goes on
         self.listeners = []                                                          # told when something changes
 
     @property
@@ -275,6 +278,13 @@ class Spotify:
         elif "failed" in m:
             self.failed, self.denied = m, {-1743: FORBIDDEN, -1744: ASKING}.get(m.get("code"), self.denied)
             log.info("Spotify did not take %s: %s", m["failed"], m.get("code"))
+        elif "clock" in m:
+            zero = float(m["when"]) - float(m["clock"])
+            if self.zeros and abs(zero - statistics.median(self.zeros)) > 0.4:       # somebody has moved the song: the old answers say nothing any more
+                self.zeros.clear()
+            self.zeros.append(zero)
+            self.changed.set()                                                       # no news for the screens
+            return
         elif "state" in m:
             self.app, old, self.told = "open", self.now or {}, time.time()
             self.begun = self.told if m.get("new") else self.begun
@@ -415,14 +425,49 @@ class Spotify:
         finally:
             self.starting = False
             self.set_part(self.part)
+        self.list = self.list if problem else "" if where.startswith("spotify:track:") else where
         if kind == "hunt" and not problem and (not title or letters(self.now["title"]) != title):
             name = "songs by %s, because the exact song can't be looked up right now" % name.rsplit(" by ", 1)[1]
         return problem, name
 
+    def open(self):
+        """The app needs some seconds to start. Whoever knows early that he will need it can say so."""
+        if self.app == "closed":
+            self._send("open")
+
+    async def dance(self, where, second, inside="", seconds=15):
+        """A song from one exact second on, because somebody dances to it (dance.py), or because it was interrupted for that. inside: the list that it comes from.
+        True when it plays there. From then on exact() knows where it is. After so many seconds it gives up: an app that is still closed needs more of them."""
+        self.zeros.clear()
+        self.starting = True
+        self.set_part(self.part)
+        there = False
+        try:
+            problem = await self._press(("dance %s %.2f %s" % (where, second, inside)).strip(), lambda: bool(self.zeros), seconds)
+            there = not problem and bool(self.zeros)
+        finally:
+            if not there:                                                            # it takes too long, or nobody wants it any more: then it must not begin later, out of nowhere
+                self._send("pause")
+            self.starting = False
+            self.set_part(self.part)
+        return there
+
+    def where(self):
+        """Ask the app at which second the song is. exact() knows it a moment later."""
+        self._send("where")
+
+    def exact(self):
+        """The second of the song right now, to a few hundredths: the middle of its last answers. None when nothing plays."""
+        return time.time() - statistics.median(self.zeros) if self.zeros and self.playing else None
+
     def pause(self):
-        was = self.playing
+        """Quiet. Also when a song is only just coming: then it does not begin any more."""
+        was = self.playing or self.starting
         if was:
             self._send("pause")
+        if self.starting:
+            self.failed = {"failed": "pause"}
+            self.changed.set()
         return was
 
     def next(self):

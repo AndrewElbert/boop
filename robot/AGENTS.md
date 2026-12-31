@@ -50,7 +50,7 @@ Run every command in this folder. The seconds are for this Mac when it is not bu
 | `./robot trial` | 1 | which change is being watched, what was tried, how many tries failed |
 | `boop/build.sh` | 5 to 10 | screens for the browser. `boop/web/boop.wasm` is in Git: build it and commit it together with the sources |
 | `node boop/tools/check.mjs` | 15 | plays with all screens. Prints only what is wrong. `node boop/tools/check.mjs hands` runs one part |
-| `node boop/tools/shoot.mjs DIR` | 5 | 62 pictures of all screens (`DIR night`: the dark colors). Then `~/homelab/tools/drawing/venv/bin/python -I boop/tools/sheet.py DIR all.png`, and look at it |
+| `node boop/tools/shoot.mjs DIR` | 5 | 64 pictures of all screens (`DIR night`: the dark colors). Then `~/homelab/tools/drawing/venv/bin/python -I boop/tools/sheet.py DIR all.png`, and look at it |
 | `boop/firmware/simulate.sh` | 60 | the same screens on a simulated chip (needs Docker). `count`: how much work, `slow`: how long a picture takes with his slow memory, 100 s each. `alive`: everything at once, 140 s. `talk`: he speaks, 60 s |
 | `boop/firmware/build.sh` | 90 | the program for the real chip. Four minutes when a setting or a header of LVGL changed. It installs nothing |
 
@@ -67,7 +67,8 @@ Run every command in this folder. The seconds are for this Mac when it is not bu
 4. **Never make noise unasked.** Tests are silent (`ROBOT_SILENT=1`). `tests/talk.py` speaks to the robot out loud: only when the owner says so. Never record the room.
 5. **Never invent facts for Boop.** Quotes, restaurants and first-aid steps have a source next to them, and tests check it. Serious things get plain answers: no joke about health, danger or sadness.
 6. Nobody's real name, home or train stops go into code, tests or commits. They stand only in `data/`, which Git does not take. People in examples are Sam and Robin.
-7. No games, no built-in music, no shopping screen, only one look for the face: they were taken out on purpose.
+7. No games, no shows, no built-in music, no shopping screen, only one look for the face: they were taken out on purpose.
+   He knows exactly two dances, the Renegade and Corvette Corvette, because the owner asked for these two. No third one without their word.
 8. **Never loosen the brakes** (`BRAKES` in `trials.py`) to get something done, and never type `./robot trial go on` for the owner.
 9. Never run the old bridge in `voice/xiaozhi-bridge` while the brain runs. Both use the same address.
 

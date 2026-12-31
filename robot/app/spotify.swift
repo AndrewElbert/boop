@@ -4,7 +4,11 @@
 // Commands on standard input, one per line:
 //   track spotify:playlist:37i9...             plays it. A playlist, a singer: in random order. A song: then similar ones. An album: as it is
 //   hunt spotify:artist:4gzp... yellow          looks for a song in its singer's own list, unheard; not there: the singer's songs in random order
-//   play | pause | next                        volume 0..100
+//   dance spotify:track:4iV5... 12.5            a song from this second on, unheard until it is really there: somebody dances to it. Behind that
+//                                               the list that it comes from, if it has one: spotify:playlist:37i9... Then the list goes on after it
+//   where                                       at which second is it? As exactly as it can be known
+//   open                                        opens the app in the background when it is closed: somebody will need it in a few seconds
+//   play | pause | next                        volume 0..100.  pause: also what is only just coming does not begin any more
 //   back                                       like the button in every player: the song from the beginning, or the one before if it has just begun
 //   before | again                             really the one before | from the beginning
 //   part 0..100                                 steps back to this part of the volume while somebody talks; 100 is normal again
@@ -13,6 +17,7 @@
 //   {"app": "missing" | "closed" | "open"}          is it installed, is it running
 //   {"state": "playing" | "paused" | "stopped", "title", "artist", "album", "id", "length", "at", "volume", "art"}      seconds; volume and art only after "look".
 //                                                   "new": true when a list is there that somebody asked for. Until then nothing is told about it
+//   {"clock": 14.31, "when": 1798765432.1, "took": 0.02, "id"}      the answer to "where": at this moment (seconds since 1970) it was at this second of the song, and asking took so long
 //   {"failed": "track", "code": -1743}              -1743: the person said no (System Settings, Privacy & Security, Automation)
 //                                                   -1744: macOS is asking the person right now. The wish waits for the answer
 // The volume that the person chose is always remembered here: "look" tells that one, and when this program ends it is set again.
@@ -180,13 +185,13 @@ func shuffle(_ address: String) {
 }
 
 /// Starts a list without a sound, and goes on when it is really there: with the number of this try, and the id of the first song.
-func whenItPlays(_ address: String, _ then: @escaping (Int, String) -> Void) {
+func whenItPlays(_ address: String, _ list: String? = nil, _ then: @escaping (Int, String) -> Void) {
     let before = glance(), begin = Date()
     mix += 1
     let mine = mix
     mixing = true; first = ""; hush = true
     turn(true)
-    guard ask("set shuffling to false\nplay track \"\(address)\"", "track") != nil else { mixed(false); return }
+    guard ask("set shuffling to false\nplay track \"\(address)\"" + (list.map { " in context \"\($0)\"" } ?? ""), "track") != nil else { mixed(false); return }
     func wait() {
         guard mine == mix, mixing else { return }
         let now = glance(), passed = -begin.timeIntervalSinceNow
@@ -244,6 +249,44 @@ func hunt(_ address: String, _ wanted: String) {
     }
 }
 
+/// Somebody dances to this song, so it begins at one exact second. But the clock of the app already runs while the song is still on its way over the internet. When the sound really begins,
+/// the clock jumps back to zero and the second is forgotten: after one second, or after three when the app was closed. So: set it, wait for that jump, set it again. Nobody hears any of it.
+func dance(_ address: String, _ second: Double, _ list: String?) {
+    whenItPlays(address, list) { mine, one in
+        if let l = list {
+            if one != address { dance(address, second, nil); return }           // it is not in that list any more: then without the list
+            if l.contains(":playlist:") || l.contains(":artist:") { _ = ask("set shuffling to true", "shuffle") }         // as it was before, see shuffle()
+        }
+        let begin = Date(), patience = ready.timeIntervalSinceNow > -10 ? 4.0 : 1.5
+        var from = 0.0, since = begin, real = false
+        func jump() { _ = ask("set player position to \(second)", "dance"); from = glance().at; since = Date() }
+        func wait() {
+            guard mine == mix, mixing else { return }
+            let now = glance(), ran = -since.timeIntervalSinceNow, off = now.at - from - ran, passed = -begin.timeIntervalSinceNow       // off: 0 as long as it runs as a clock does
+            var there = false
+            if !real, off < -0.15 || passed > patience { real = true; jump(); there = second < 1 }          // a song that begins with its first beat has no time for a second look
+            else if abs(off) > 0.06 { if real, now.at < second - 1 { jump() } else { from = now.at; since = Date() } }
+            else { there = real && ran > 0.25 }
+            if there || passed > 9 { mixed(); whereIsIt(); keep(16) } else { later(0.1, wait) }
+        }
+        func keep(_ times: Int) {                                               // with a slow internet the jump comes when people hear it already
+            guard mine == mix, times > 0 else { return }
+            let now = glance()
+            if now.state == "playing", now.id == one, now.at < second - 1 { jump(); whereIsIt() }
+            later(0.25) { keep(times - 1) }
+        }
+        jump()
+        later(0.1, wait)
+    }
+}
+
+/// The app answers within a few hundredths of a second. The middle of that time is the best guess for the moment that it means.
+func whereIsIt() {
+    let begin = Date(), now = glance(), end = Date()
+    guard now.state == "playing" else { return }
+    tell(["clock": now.at, "when": (begin.timeIntervalSince1970 + end.timeIntervalSince1970) / 2, "took": end.timeIntervalSince(begin), "id": now.id])
+}
+
 /// The song that counts is on: now everybody may hear it and know about it.
 func mixed(_ tellIt: Bool = true) {
     mixing = false; hush = false
@@ -252,16 +295,36 @@ func mixed(_ tellIt: Bool = true) {
 }
 
 /// The app may still be closed: open it in the background, and give it time to log in before the first command.
+/// Only the newest wish counts. Who says "pause" meanwhile, or wishes for something else, does not get the old one any more.
+var newest = 0, ready = Date.distantPast                    // ready: from then on it has logged in
 func whenOpen(_ then: @escaping () -> Void) {
-    if open() { then(); return }
+    newest += 1
+    let mine = newest
+    func go() {
+        guard mine == newest else { return }
+        if ready > Date() { later(0.2, go) } else { then() }
+    }
+    if open() { go(); return }
     guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: SPOTIFY) else { tellApp(); return }
     let how = NSWorkspace.OpenConfiguration()
     how.activates = false
     how.hides = true
+    ready = Date(timeIntervalSinceNow: 20)
     NSWorkspace.shared.openApplication(at: url, configuration: how) { _, problem in
-        later(6) {
-            if problem == nil { then() } else { tell(["failed": "open", "code": (problem! as NSError).code]) }
+        later(0) {
+            ready = Date(timeIntervalSinceNow: problem == nil ? 6 : 0)
+            if let p = problem { tell(["failed": "open", "code": (p as NSError).code]) } else { go() }
         }
+    }
+}
+
+/// They want it quiet, but a song was only just on its way. It may begin a moment after "pause", so look again.
+func stayQuiet(_ times: Int) {
+    let mine = newest
+    later(0.6) {
+        guard mine == newest, open() else { return }
+        if glance().state == "playing" { _ = ask("pause", "pause") }
+        if times > 1 { stayQuiet(times - 1) }
     }
 }
 
@@ -283,10 +346,18 @@ func obey(_ line: String) {
     case "hunt":
         guard words.count > 2, words[1].range(of: ADDRESS, options: .regularExpression) != nil else { tell(["failed": "hunt", "code": -50]); return }
         whenOpen { whenAllowed("hunt") { hunt(words[1], words[2]) } }
+    case "dance":
+        guard words.count > 2, words[1].hasPrefix("spotify:track:") || words[1].hasPrefix("spotify:episode:"), words[1].range(of: ADDRESS, options: .regularExpression) != nil, let second = Double(words[2]), second >= 0 else { tell(["failed": "dance", "code": -50]); return }
+        let list = words.count > 3 && words[3].range(of: ADDRESS, options: .regularExpression) != nil ? words[3] : nil
+        whenOpen { whenAllowed("dance") { dance(words[1], second, list) } }
+    case "where": if open(), allowed, !mixing { whereIsIt() }
     case "play": whenOpen { whenAllowed("play") { _ = ask("play", "play") } }
+    case "open": whenOpen {}
     case "pause":
-        wish = nil                                                  // they want it quiet now
-        if open(), allowed { _ = ask("pause", "pause"); if mixing { mixed() } }
+        wish = nil; newest += 1                                     // they want it quiet now
+        guard open(), allowed else { return }
+        _ = ask("pause", "pause")
+        if mixing { mixed(); stayQuiet(4) }
     case "next", "back", "before", "again":
         let how = ["next": "next track", "back": "previous track", "before": "set player position to 0\nprevious track", "again": "set player position to 0\nplay"][words[0]]!
         guard open(), allowed, !mixing else { return }

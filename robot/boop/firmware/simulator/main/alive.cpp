@@ -52,7 +52,7 @@ struct Robot : Body {
     void sound(const char*) override {}
     void keep(const char*, int) override {}
     uint32_t clock(int* zone) override { *zone = -5 * 3600; return uint32_t(1766941620 + esp_timer_get_time() / 1000000); }
-    void pose(Ink, float yaw, float pitch) override { poses++; if (!(fabsf(yaw) < 15 && fabsf(pitch) < 10)) bad++, printf("WRONG head %.1f %.1f\n", yaw, pitch); }
+    void pose(const Stance& s, bool dances) override { poses++; if (!(fabsf(s.yaw) < (dances ? 30 : 20) && fabsf(s.pitch) < 20)) bad++, printf("WRONG head %.1f %.1f\n", s.yaw, s.pitch); }
 } robot;
 
 struct Door : Doorman {

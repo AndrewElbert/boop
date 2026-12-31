@@ -258,7 +258,8 @@ int main()
         Neck neck;
         int64_t now = 1000000000;
         float yaw = 0, pitch = 0;
-        bool may = true, hand = false, often = true, loud = false;
+        Neck::When when = Neck::FREE;
+        bool hand = false, often = true, loud = false;
         std::vector<std::pair<char, float>> did;                                // T or S, and when: seconds since the start of this wait
         std::string wait(float seconds)
         {
@@ -267,7 +268,7 @@ int main()
             for (int i = 0; i < int(seconds * 50); i++) {
                 now += 20000;
                 if (loud) neck.hears(now);
-                const auto does = neck.step(now, yaw, pitch, may, hand, hand ? 1000000 : 5000000, often);
+                const auto does = neck.step(now, yaw, pitch, when, hand, hand ? 1000000 : 5000000, often);
                 if (does != Neck::NOTHING) all += does == Neck::TURNS ? 'T' : 'S', did.push_back({all.back(), float(i + 1) * .02f});
             }
             return all;
@@ -309,12 +310,12 @@ int main()
         Head h;
         h.wait(20), h.loud = true, h.yaw = 7;
         const std::string first = h.wait(1);                                    // it waits for silence, and then somebody calls him
-        h.may = h.loud = false;
+        h.when = Neck::BUSY, h.loud = false;
         const std::string busy = first + h.wait(30);
-        h.may = true, h.loud = true, h.wait(.1f), h.loud = false;
+        h.when = Neck::FREE, h.loud = true, h.wait(.1f), h.loud = false;
         h.wait(5);
         check("he has something else to do: his head stays, and afterwards it waits for silence, too", busy.empty() && h.did.size() == 1 && h.did[0].second > 1.8f, h.did.empty() ? -1 : h.did[0].second);
-        h.yaw = -7, h.wait(5.5f), h.may = false, h.loud = true;                 // it turns, and then he hears his name
+        h.yaw = -7, h.wait(5.5f), h.when = Neck::BUSY, h.loud = true;                 // it turns, and then he hears his name
         check("a turn that has begun stops for his name, too", h.wait(1) == "S");
     }
     {
@@ -325,6 +326,104 @@ int main()
         h.loud = false, h.wait(3), h.pitch = -4, h.wait(.4f), h.loud = true;
         check("  and what it does there does not stop him", h.wait(1).empty());
     }
+    {                                                                           // a long look around
+        Head h;
+        h.wait(20), h.yaw = 6, h.wait(2.5f), h.yaw = -13;
+        const std::string there = h.wait(1);
+        check("a long look around: his head does not rest first, or the look would be over", there == "T" && h.did[0].second < .3f, h.did.empty() ? -1 : h.did[0].second);
+        h.wait(4), h.yaw = 0;
+        check("  and it comes back at once, too", h.wait(1) == "T" && h.did[0].second < .3f, h.did.empty() ? -1 : h.did[0].second);
+        h.wait(10), h.pitch = 8, h.wait(1), h.loud = true;
+        const std::string heard = h.wait(1);
+        h.loud = false, h.pitch = 0;
+        check("  somebody makes a noise: it holds still, and after two quiet seconds he looks to the front", heard == "S" && h.wait(3) == "T" && h.did[0].second > 1.9f && h.did[0].second < 2.2f, h.did.empty() ? -1 : h.did[0].second);
+        h.wait(3), h.yaw = 5, h.wait(.5f);
+        check("  a glance after that waits its five seconds again", h.did.empty() && h.wait(3) == "T");
+    }
+
+    // ---------------------------------------------------------------- in a talk
+    {
+        Head h;
+        h.wait(20), h.when = Neck::LISTENS, h.loud = true, h.yaw = 7, h.pitch = 5;
+        const std::string asks = h.wait(3);
+        h.loud = false;
+        const std::string pauses = h.wait(1);
+        check("somebody talks to him, and then they pause: his head stands still", asks.empty() && pauses.empty());
+        h.when = Neck::THINKS;                                                  // the cloud has the words
+        const std::string thinks = h.wait(1);
+        check("he thinks: his head goes with his face at once, whenever it turned last", thinks == "T" && h.did[0].second < .2f, h.did.empty() ? -1 : h.did[0].second);
+        h.when = Neck::SPEAKS, h.loud = true, h.yaw = 0, h.pitch = 0;
+        const std::string speaks = h.wait(3);
+        check("he speaks: it comes back, and his own voice neither keeps it nor stops it", speaks == "T" && h.did[0].second < .3f, h.did.empty() ? -1 : h.did[0].second);
+        h.pitch = -7;
+        check("  and a sad answer lets it sink", h.wait(3) == "T");
+        h.pitch = 1.5f - 7;
+        check("  but it does not follow every little thing", h.wait(3).empty());
+        h.when = Neck::LISTENS, h.loud = false, h.pitch = 0;
+        const std::string home = h.wait(1);
+        check("he has finished and listens again: it comes home as soon as nobody says anything", home == "T" && h.did[0].second < .35f && h.neck.pitch() == 0, h.did.empty() ? -1 : h.did[0].second);
+        h.pitch = 5;
+        check("  and then it stands still, however long nobody says anything", h.wait(30).empty());
+    }
+    {
+        Head h;
+        h.wait(20), h.when = Neck::SPEAKS, h.loud = true, h.pitch = -7, h.wait(3);
+        h.when = Neck::LISTENS, h.pitch = 0, h.wait(.3f);                       // the last bit of his own voice
+        h.loud = false;
+        const std::string home = h.wait(.4f);
+        h.loud = true;                                                          // and somebody answers him while it comes home
+        check("the first word that somebody says stops it on its way home", home == "T" && h.wait(1) == "S" && h.did[0].second < .1f, h.did.empty() ? -1 : h.did[0].second);
+        check("  and it does not try again", h.wait(20).empty());
+    }
+    {
+        Head h;
+        h.wait(20), h.when = Neck::SPEAKS, h.loud = true, h.pitch = -7, h.wait(.5f);
+        h.when = Neck::LISTENS, h.pitch = -7;                                   // his name in the middle of an answer: he falls silent, and they go on talking
+        check("somebody calls him while he speaks and moves: his head holds still within half a second", h.wait(2) == "S" && h.did[0].second < .5f, h.did.empty() ? -1 : h.did[0].second);
+    }
+    {
+        Head h;
+        h.wait(20), h.when = Neck::SPEAKS, h.loud = true, h.pitch = -7, h.wait(6);
+        h.when = Neck::LISTENS, h.pitch = 0;                                    // the same, and now his face looks at them at once
+        check("  and nobody who talks on hears it turn, not even home", h.wait(3).empty());
+    }
+    {
+        Head h;
+        h.wait(20), h.when = Neck::SPEAKS, h.loud = true, h.yaw = 5, h.pitch = -7, h.wait(1);
+        h.pitch = -3, h.wait(.06f);                                             // the next gesture has not begun yet when his answer is over, and his face learns that a moment later
+        h.when = Neck::LISTENS, h.loud = false, h.wait(.2f);
+        h.yaw = h.pitch = 0;
+        check("his answer ends just before a gesture: his head comes home, and does not make it first", h.wait(1) == "T" && h.neck.yaw() == 0 && h.neck.pitch() == 0 && h.wait(5).empty(), h.neck.pitch());
+    }
+    {
+        Head h;
+        h.wait(20), h.when = Neck::SPEAKS, h.loud = true, h.yaw = .8f, h.pitch = -3.5f;
+        const std::string down = h.wait(.8f);
+        const bool alone = h.neck.up() && !h.neck.side();
+        h.pitch = 0;
+        check("a nod while he speaks: down and up again", down == "T" && h.wait(1) == "T" && h.neck.pitch() == 0);
+        check("  and the other motor, which would turn by less than a degree, has nothing to do", alone && h.neck.up() && !h.neck.side());
+    }
+    {
+        Head h;
+        h.wait(20), h.when = Neck::THINKS, h.hand = h.loud = true, h.yaw = 7, h.pitch = 9;
+        check("somebody strokes him and talks while he thinks: his head stays where it is", h.wait(3).empty());
+    }
+    {
+        Head h;
+        h.wait(20), h.when = Neck::THINKS, h.yaw = 7, h.wait(.5f), h.loud = true;
+        check("somebody has more to say while he thinks: it holds still at once", h.wait(.3f) == "S" && h.did[0].second < .05f, h.did.empty() ? -1 : h.did[0].second);
+        check("  and waits until they are done", h.wait(5).empty());
+        h.loud = false;
+        check("  which is half a second of silence", h.wait(2) == "T" && h.did[0].second < .6f, h.did.empty() ? -1 : h.did[0].second);
+    }
+    {
+        Head h;
+        h.often = false, h.wait(20), h.yaw = 7, h.when = Neck::THINKS;
+        const std::string thinks = h.wait(5);
+        h.when = Neck::SPEAKS, h.pitch = -7;
+        check("switched off: no gestures either", (thinks + h.wait(5)).empty());
+    }
     {
         Head h;
         h.often = false;
@@ -332,7 +431,9 @@ int main()
         h.yaw = 7;
         const std::string never = h.wait(60);
         h.neck.lost();
-        check("switched off in his settings: it only comes home, after the start and when somebody else has moved it", first == "T" && never.empty() && h.wait(10) == "T");
+        check("switched off in his settings: it only comes home, after the start and when somebody else has moved it", first == "T" && never.empty() && h.wait(10) == "T" && h.neck.yaw() == 0);
+        h.neck.lost(), h.pitch = 5, h.when = Neck::THINKS;
+        check("  also when he thinks just then", h.wait(10) == "T" && h.neck.yaw() == 0 && h.neck.pitch() == 0);
     }
     return bad != 0;
 }

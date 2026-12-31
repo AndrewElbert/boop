@@ -17,8 +17,9 @@ Boop's own code is under the [MIT license](LICENSE). These parts come from other
 Texts and data:
 
 - **Morning quotes** (`robot/content/mornings.json`): old books whose copyright has ended, from Project Gutenberg and Wikisource. Each quote names its book. Project Gutenberg is a trademark; it has nothing to do with this project.
+- **Dance steps** (`robot/boop/src/steps.h`): the Renegade is by Jalaiah Harmon, Corvette Corvette by Dorien Scott (@yvnggprince). We watched videos of the dances and wrote the steps down in a table of our own. No video and no song is in here: `robot/content/dances.json` only says which song Spotify plays, and from which second on.
 - **Stations** (`robot/content/mbta.json`): from the MBTA's open interface. **Restaurants** (`robot/content/spots.json`): facts, each with links to where they were read. Opening hours change.
 - **First aid** (`robot/content/guide.json`): short steps in our own words, each with its source. No doctor checked them. **In an emergency call 911 first.**
 
 Fonts, compilers, Python packages and M5Stack's source are downloaded by the scripts, not kept here.
-This is a hobby project. M5Stack, XiaoZhi, Espressif, the MBTA and Spotify did not make it and do not support it.
+This is a hobby project. M5Stack, XiaoZhi, Espressif, the MBTA, Spotify, TikTok and the people who made up the dances did not make it and do not support it.

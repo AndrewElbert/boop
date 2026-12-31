@@ -3,7 +3,7 @@
     ~/homelab/robot/.venv/bin/python ~/homelab/robot/service.py
 
 It keeps the line to the robot's cloud open, answers its tool calls, rings reminders, plays sounds and songs, dreams at night, and
-starts shows when the robot's DANCE app is open. Stop it with Ctrl-C. Log: ~/homelab/logs/robot.log
+moves the robot from the phone page while its DANCE app is open. Stop it with Ctrl-C. Log: ~/homelab/logs/robot.log
 """
 import argparse
 import asyncio
@@ -126,7 +126,7 @@ async def main(args):
             director.nerve = nerve
         except Exception as e:
             log.warning("no stage: %s: %s", type(e).__name__, e)
-    powers = Powers(store, room, clock, soul, director)
+    powers = Powers(store, room, clock, soul)
     if args.test_tools:
         from testing import add_test_tools
         add_test_tools(powers)
@@ -199,7 +199,7 @@ async def main(args):
     except Refused:
         code = 2
         log.error("The robot's address is no longer valid. Get a new one from the phone app and save it with voice/receive_address.py.")
-        if args.stay:                                             # reminders, music and shows still work without the cloud
+        if args.stay:                                             # reminders, music and the stage still work without the cloud
             await stop.wait()
     finally:
         stop.set()

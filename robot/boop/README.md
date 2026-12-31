@@ -73,6 +73,31 @@ button "A new morning" shows it as often as you like; the real Boop does it once
 The sky is 24 flat stripes, and only a third of them get a new color in each picture, because a whole new sky every time
 would be too much for the cable. Lines are broken so that they have about the same length (`Verse::wrap`).
 
+## He moves
+
+His eyes go first, and his head follows, as with people. The lights on his body (`Life::glow()`) go along.
+
+| When | His head | His lights |
+| --- | --- | --- |
+| Nobody is talking | A small turn every eight seconds or so. In a quiet minute about once a long look, far to one side, up or down. A sound brings him back | off |
+| You talk | It stands still, and in your pauses it comes home to you | blue, as bright as you are loud |
+| He thinks | Up and to the side, as soon as the cloud has your words | violet |
+| He speaks | Home to you, with small nods when his voice comes back after a pause | teal, with his voice |
+| He feels something | Up when he is glad, down when he is sad, to one side when he is confused or in love (`lean()`), a gesture for each of them | orange, dark blue, pink, red, yellow |
+
+What he wants to do stands in `src/life.cpp`. Whether a motor may turn is another question, because the two in his neck sit right beside his microphone: `firmware/robot/neck.h` says no while somebody may be talking to him ([firmware/README.md](firmware/README.md), 14).
+
+## He dances
+
+Two dances that people made up on TikTok: the Renegade, and Corvette Corvette. Here he has arms and legs. The stage takes the whole screen, who made up the steps stands on the lower edge, and his real head and his lights dance along.
+
+- `src/steps.h` has the steps as a table, one line for one pose: the count of the song at which he has to be in it, his hands, his hips, and where his head looks. One can read it like a dance lesson, and change a pose without understanding the rest. They were read off videos of the dances, picture by picture. Where dancers do it in two ways, it is the way of most of them.
+- `src/dance.cpp` does them. On the way to a pose he does what dancers do: he waits, and then he goes quickly and a bit too far (`HIT`), or he flows (`GLIDE`). His elbows find their place by themselves. It also has what he plays with: a cap, a steering wheel, two dice, stars that he blows off his palm.
+- What makes a dance is also when nothing happens: in Corvette Corvette he bounces, drives and shakes his behind, then stands almost still with a cool face and two tiny dice, and then goes big again. So each part has a number for how much the beat moves him (`Part`): his knees, and the lights on his body, which get bright when the bass of the song hits. Under the last four hip pops of the Renegade there is no bass at all, so there it is 0.
+- Everything is a function of the time, as in the dreams. So any moment can be drawn at once, and `tools/checks/dance.mjs` looks at thirty moments of every second: the head between its limits, the lights never more than three flashes a second.
+- The clock is the song's: see [../docs/brain.md](../docs/brain.md), "Two dances". The preview page has a button for each of them, without music.
+- The real head goes there as fast as M5Stack's own programs move it. In a talk it never would, because the motors sit next to his ears, but now the music plays, and he has hung up before. It gets one order for each pose and no more: every order makes a motor begin again from speed zero, so many small ones only make him lazy.
+
 ## Another light in the middle of something
 
 When the light goes on or off, the open screen is thrown away and made again in the other colors. That is simple and
@@ -150,6 +175,7 @@ again: a look at the clock at 3 AM stays dark. Both are one row each in `src/loo
 | `src/dawn`, `src/words.cpp` | the sunrise and the starry sky; the quote, the goal and the star |
 | `src/know` | what Boop knows right now, in memory of a fixed size |
 | `src/read.cpp` | reads the small JSON messages of the brain |
+| `src/dance`, `src/steps.h` | the two dances, see "He dances" |
 | `src/ui`, `src/pages.cpp` | building blocks and the other screens. A `Sketch` keeps the list of shapes of a drawing and paints them when LVGL comes to fetch the pixels, so what nobody gets to see costs nothing |
 | `src/boop` | puts it together: gestures, pop-ups, panel, words under the face |
 | `web/` | the preview: `host.cpp` is the "robot" around the program, `preview.html` the page (it is the room: bright, or dark after "Lights off"), `eyes.cpp` looks at the texts for the tests |
@@ -193,8 +219,8 @@ check("what people get", w.page() === "Timers" && !w.log.sent.length, w.log.sent
 
     ./build.sh                  # a few seconds; the very first time also LVGL, about a minute
     node tools/check.mjs        # plays with the program: fingers, broken messages, 400 screen changes, the real restaurants
-    node tools/check.mjs sleep  # only one of its eight parts: hands, weekend, words, music, everyday, sleep, limits, robot
-    node tools/shoot.mjs DIR    # 62 pictures of all screens (add the word night for the night colors), and the "tape" for the simulated chip
+    node tools/check.mjs sleep  # only one of its eleven parts: nap, sleep, limits, everyday, weekend, hands, words, music, robot, head, dance
+    node tools/shoot.mjs DIR    # 64 pictures of all screens (add the word night for the night colors), and the "tape" for the simulated chip
     python tools/sheet.py DIR all.png                  # puts them on one sheet
     node tools/poster.mjs DIR; python tools/poster.py DIR     # five pictures for the documents: faces, dreams, screens, weekend, morning
     python tools/lesson.py DIR                                # two more: how an eye is made, and the colors before and after

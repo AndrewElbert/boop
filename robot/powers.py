@@ -22,6 +22,7 @@ from pathlib import Path
 
 import agenda
 import audio
+import dance
 import day
 import guide
 import logbook
@@ -116,8 +117,8 @@ def clock_text(when):
 
 
 class Powers:
-    def __init__(self, store, room, clock, soul, director=None):
-        self.store, self.room, self.clock, self.soul, self.director, self.nerve = store, room, clock, soul, director, room.nerve
+    def __init__(self, store, room, clock, soul):
+        self.store, self.room, self.clock, self.soul, self.nerve = store, room, clock, soul, room.nerve
         self.memory = Memory(store)
         self.settings = store.doc("settings", {})
         self.logbook_ = logbook.Logbook(store)
@@ -127,6 +128,7 @@ class Powers:
         self.outings = outings.Outings(self.settings, self.spots)
         self.spotify = room.spotify = spotify.Spotify(store)
         self.spotify.listeners.append(room.tune)
+        self.dancer = dance.Dancer(room, room.nerve)
         self.morning = morning.Morning(self)
         clock.away, clock.alone, clock.tune, clock.dawn = self.pocket.missed, self.by_itself, self.tune_in, self.dawn
         self.who, self.who_at, self.last_call, self.calls, self.busy = "", 0.0, 0.0, 0, ""          # busy: the tool that works right now
@@ -609,7 +611,9 @@ class Powers:
         text, entry = guide.answer(what)
         log.info("help: %s", entry["name"] if entry else "nothing fits")
         if entry and entry["kind"] in ("now", "heart"):
-            await self.room.hush()                               # nothing else may be loud now
+            self.dancer.over()                                   # nothing else may be loud now, and nothing may come back
+            await self.dancer.leave()
+            await self.room.hush()
         if entry and entry.get("beat"):
             self.beating = asyncio.ensure_future(self._beat())
             text += " In a few seconds the laptop ticks the right speed: they push with every tick. Say stop ends it."
@@ -771,7 +775,7 @@ class Powers:
             self.room.bedtime(minutes)                             # "stop the music in 20 minutes"
             return "It ends by itself in %d minutes. Confirm it in a few words." % minutes
         if do in ("stop", "pause"):
-            return "It is quiet now." if await self.room.stop_music() else "Nothing was playing."
+            return "It is quiet now." if await self.quiet() else "Nothing was playing."
         if do in ("louder", "quieter", "volume"):
             return self.turn(do, number)
         if do == "what":
@@ -798,15 +802,35 @@ class Powers:
         """louder, quieter, or a volume from 5 to 100"""
         return "The volume is %d percent now." % round(100 * self.room.set_volume(number / 100 if number else self.room.volume * (1.45 if do == "louder" else 0.65)))
 
+    async def quiet(self):
+        """No music and no calm sound any more. -> whether there was something to stop"""
+        danced = await self.dancer.leave()
+        return await self.room.stop_music() or danced
+
     async def tune_in(self, what):
         """Start a calm sound, or music on Spotify. Returns (what went wrong or "", its name)."""
         import synth
+        await self.dancer.leave()
         self.room.bedtime(0)
         noise = calm_sound(what)
         if not noise:
             return await self.room.sing(what)
         path = await asyncio.to_thread(synth.ambient, noise)
         return await self.room.play(path, noise), "the sound of %s" % noise
+
+    @power("Dance! When somebody wants you to dance. You know two dances from TikTok, the Renegade and Corvette Corvette, with their songs, and no others.", name="renegade or corvette. Empty: any dance.")
+    async def dance(self, name: str = "") -> str:
+        d = self.dancer.which(name)
+        if not d and spoken(name).strip().lower() not in ("", "any", "any dance", "dance", "something", "you choose", "a dance"):
+            return "You don't know that dance. You know two: the Renegade, and Corvette Corvette. Say that in one friendly sentence and ask which one they want to see."
+        problem = self.dancer.trouble()
+        if problem:
+            return problem + " Tell them in one short sentence."
+        d = d or random.choice(dance.DANCES)
+        slow = self.dancer.slowly()
+        self.dancing = asyncio.ensure_future(self.dancer.perform(d))              # it goes on long after this answer
+        now = slow + " Say only that, short and excited, such as: Ten seconds, I am warming up!" if slow else "The song begins as soon as you are silent. So say only two or three excited words, such as: Watch this!"
+        return "You dance the %s now. %s %s made up the steps; whoever asks may know that.%s" % (d["name"], now, d["steps"], self.done("fun", "dance"))
 
     @power("Play one short sound effect from the laptop at the right moment, to be funny or dramatic.", name="Such as: drumroll, tada, sad trombone, rimshot, applause, laser, boing, record scratch, magic, thunder, fart, crickets.")
     async def sound(self, name: str) -> str:
@@ -875,8 +899,12 @@ class Powers:
     async def joke(self) -> str:
         return await self.fun("joke")
 
-    @power("Fun things that are new every time.", kind="fact, fortune, hype, compliment, tongue twister, question, word (of the day), bedtime (story idea), thought or kind (words).")
+    @power("Fun things that are new every time. Not a show: you have none. Whoever wants one hears that from you in one friendly sentence.", kind="fact, fortune, hype, compliment, tongue twister, question, word (of the day), bedtime (story idea), thought or kind (words).")
     async def fun(self, kind: str = "") -> str:
+        if re.search(r"\bdanc|\brenegade|\bcorvette", kind.lower()):
+            return await self.dance(re.sub(r"\b(a|the|dance|dancing)\b", " ", kind.lower()).strip())
+        if re.search(r"\bshows?\b(?! (me|us)\b)|\bperform", kind.lower()):                # all taken out on 2026-12-30
+            return "You have no shows right now. Say that in one friendly sentence, and do not act one out."
         kind = closest(kind, self.FUN, 0.5) or closest({"secret": "thought", "story": "bedtime", "motivate": "hype", "love": "compliment"}.get(kind.lower().strip(), ""), self.FUN) or random.choice(["joke", "fact", "thought"])
         up = self.done("joke" if kind == "joke" else "fun", self.FUN[kind])
         text = lambda x: x if isinstance(x, str) else x.get("text", "") if isinstance(x, dict) else ""
@@ -923,16 +951,7 @@ class Powers:
             return "Your age: %s. Be proud of it." % self.soul.age()
         return "Your mood today: %s. %s You are level %d, %s. Say how you feel in one or two sentences, then ask how they are." % (me["mood"], me["why"], level, self.soul.title(level))
 
-    # ---------------------------------------------------------------- shows and the house
-    @power("A small show with lights, moves and voices, where the laptop moves your body live. Shows: hello, birthday, love letter (for somebody special), new year (the countdown), comedy, magic, stretch, story, good night, mood lamp.",
-           name="Which show.", person="Who it is for, if somebody.")
-    async def show(self, name: str = "hello", person: str = "") -> str:
-        if not self.director:
-            return "The stage is not built yet. Say that the show is still in rehearsal."
-        title = self.director.queue(name, person_name(person))
-        up, way = self.done("show", title), self.nerve.way().replace("the top", "the top of my screen").replace("the bottom", "the bottom of my screen")
-        return ("The show is ready: %s. Tell them exactly this: %s, then open DANCE, and I start by myself. When it is over, swipe up from the bottom and open AI AGENT to talk with me.%s" % (title, way[0].upper() + way[1:], up))
-
+    # ---------------------------------------------------------------- the house
     @power("Check what works: the laptop and the home lab, how fast the internet is, or if a website or app is down for everybody (GitHub, ChatGPT, Claude, Discord, Netflix ...).", seconds=15,
            what="Empty for the laptop and the home lab. Or: internet speed, or the name of the website.")
     async def house_check(self, what: str = "") -> str:

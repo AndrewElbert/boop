@@ -1,9 +1,9 @@
-"""Tests what happens around the shows, with a pretend robot. Silent, no Bluetooth. Run: .venv/bin/python tests/test_director.py"""
+"""Tests what happens on stage, with a pretend robot. Silent, no Bluetooth. Run: .venv/bin/python tests/test_director.py"""
 import asyncio, os, sys, tempfile, tidy, time
 from pathlib import Path
 os.environ.update(ROBOT_SILENT="1", ROBOT_DATA=tempfile.mkdtemp(prefix="robot-test-"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import director, shows, stage
+import audio, director, stage
 from nerve import Nerve
 from room import Room
 from store import Store
@@ -24,65 +24,31 @@ async def until(test, seconds=6):
     return False
 
 
-def world(auto=True):
-    """A robot, its cable and its stage. A restart brings it back to AI AGENT, or only to its menu."""
-    nerve = Nerve(); store = Store(tempfile.mkdtemp(prefix="robot-test-")); room = Room(store, nerve); played, restarts, robots = [], [], []
+async def main():
+    nerve = Nerve(); store = Store(tempfile.mkdtemp(prefix="robot-test-")); room = Room(store, nerve); restarts, robots, told, sounds = [], [], [], []
     class Air:
         async def look(self, seconds):
             await asyncio.sleep(0.05)
             return robots[-1] if robots and robots[-1].alive and nerve.app == "DANCE" else None
         async def connect(self, robot): return robot
-    d = director.Director(store, room, Air())
-    async def perform(st, show, name="", stop=None):
-        played.append((show, name))
-        for _ in range(20):
-            if stop.is_set(): return "stopped"
-            if not st.alive: return "left"
-            await asyncio.sleep(0.02)
-        return "finished"
-    async def restart():
-        restarts.append(time.time()); nerve.app = ""
-        async def back():
-            await asyncio.sleep(0.2); nerve.app = "AI.AGENT" if auto else "LAUNCHER"; nerve.tell("app", "")
-        asyncio.ensure_future(back()); return True
+    async def restart(): restarts.append(time.time()); return True
+    start = audio.start
+    def listen(path, volume=1.0): sounds.append(str(path)); return start(path, volume)
+    audio.start = listen
     nerve.restart = restart; nerve.attached, nerve.fd = True, 1; nerve.app = "AI.AGENT"
-    def dance():
-        robots.append(stage.FakeStage()); nerve.app = "DANCE"; nerve.tell("app", "DANCE open")
-    return d, nerve, played, restarts, robots, dance, perform
-
-
-async def main():
-    director.RETURN = 0.6
-    # asked by voice: plays once, says goodbye, comes back to talking
-    d, nerve, played, restarts, robots, dance, shows.perform = world()
+    d = director.Director(store, room, Air()); d.listeners.append(lambda: told.append(d.state))
+    def dance(): robots.append(stage.FakeStage()); nerve.app = "DANCE"; nerve.tell("app", "DANCE open")
     stop = asyncio.Event(); job = asyncio.ensure_future(d.run(stop))
-    check("names are understood", d.queue("the magic show please", "Mom") == "magic" and d.queued() == ["magic"] and d.state == "waiting", d.queued())
-    dance()
-    check("the show starts when DANCE opens", await until(lambda: played == [("magic", "Mom")]), played)
-    check("and the robot goes back to talking by itself", await until(lambda: restarts and nerve.app == "AI.AGENT", 12), (restarts, nerve.app))
-    check("once", len(played) == 1 and len(restarts) == 1 and d.settings.get("return_to_talk") is not False, played)
-    # opened without a show: hello, then it stays
-    d.greeted = -1e9; dance()
-    check("without a show it says hello", await until(lambda: played[-1][0] == "hello"), played)
-    await asyncio.sleep(1.4)
-    check("and stays on stage", d.on_stage and len(restarts) == 1 and d.state == "here", (d.state, restarts))
-    # asked on the phone: no restart; the next one follows; a running one can be stopped
-    d.queue("comedy", by="phone"); check("a second show", await until(lambda: played[-1][0] == "comedy"), played)
-    check("can be stopped", d.end_show() and await until(lambda: d.state == "here"))
-    await asyncio.sleep(1.0); check("no restart while the phone plays", len(restarts) == 1)
-    # by voice, but somebody plays with the puppet afterwards
-    d.queue("magic"); await until(lambda: played[-1][0] == "magic" and d.state == "here"); await d.puppet.set(yaw=10)
-    await asyncio.sleep(1.2); check("no restart while somebody plays with it", len(restarts) == 1 and d.on_stage)
-    robots[-1].vanish(); check("leaving is noticed", await until(lambda: d.state == "waiting"))
-    d.shows.append(("magic", "", "voice", time.monotonic() - director.FRESH - 1)); check("an old wish is forgotten", d.queued() == [])
-    stop.set(); await asyncio.wait_for(job, 5)
-    # the robot is not set to open AI AGENT by itself: restart once, never again
-    d, nerve, played, restarts, robots, dance, shows.perform = world(auto=False)
-    stop = asyncio.Event(); job = asyncio.ensure_future(d.run(stop)); real = nerve.until
-    nerve.until = lambda test, seconds: real(test, min(seconds, 1.0))
-    d.queue("magic"); dance()
-    check("a robot that stays in its menu is not restarted again", await until(lambda: d.settings.get("return_to_talk") is False, 12) and len(restarts) == 1, restarts)
-    stop.set(); await asyncio.wait_for(job, 5)
+    await asyncio.sleep(0.3); check("he waits for the DANCE app", d.state == "waiting" and not d.on_stage and d.puppet is None)
+    dance(); check("DANCE opens: he is on stage, and the pages hear it", await until(lambda: d.state == "here" and d.on_stage) and told[-1:] == ["here"], told)
+    check("he lives by himself", await until(lambda: len(robots[-1].log) > 3, 12), len(robots[-1].log))
+    await asyncio.sleep(1.5); check("but he starts no show and says no hello", not sounds and d.on_stage and not hasattr(d, "queue"), sounds)
+    await d.puppet.set(yaw=20, pitch=30, feel="love", light="red"); check("the remote moves him", (robots[-1].yaw, robots[-1].pitch, robots[-1].mood) == (20, 30, "love"))
+    await room.say("I am on stage."); check("he says it himself, with his own mouth", sounds and any('"mouth"' in text for _, channel, text in robots[-1].log if channel == "avatar"), sounds)
+    robots[-1].vanish(); check("leaving is noticed", await until(lambda: d.state == "waiting") and d.puppet is None and told[-1] == "waiting", told)
+    dance(); check("he can come back", await until(lambda: d.on_stage))
+    check("nobody restarts him for it", not restarts, restarts)
+    stop.set(); await asyncio.wait_for(job, 5); check("the brain can stop while he is on stage", d.state == "waiting" and not robots[-1].alive)
     print("ALL GOOD" if not bad else "%d WRONG" % bad)
 asyncio.run(main())
 sys.exit(1 if bad else 0)

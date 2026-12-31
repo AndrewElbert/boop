@@ -149,7 +149,7 @@ class Room:
         style = style or ("calm" if "\n" in text else "beep")
         for tell in self.listeners:
             tell(style, text)
-        if self.actor and self.actor.can_talk:
+        if self.actor and self.actor.on_stage:
             return await self.actor.say(text, style)
         path = await asyncio.to_thread(audio.render, text, style)
         self.duck(audio.seconds(path) + 1.0)
@@ -225,7 +225,7 @@ class Room:
         """Play this sound file again and again. Returns "" or what went wrong."""
         await self.stop_music()
         self.quiet_until = time.monotonic() + (3 if self.nerve.attached else 7)      # let the robot finish its sentence first
-        self.now = {"name": name, "since": time.time()}
+        self.now = {"name": name, "since": time.time(), "path": path}
         if audio.silent():
             return ""
         self.process = await asyncio.create_subprocess_exec(
@@ -242,6 +242,10 @@ class Room:
             return problem
         self.fade = asyncio.ensure_future(self._fade())
         return ""
+
+    async def again(self, sound):
+        """A calm sound that had to stop for a moment: what stop_noise() gave."""
+        await self.play(sound["path"], sound["name"])
 
     async def _listen(self, process, started):
         try:

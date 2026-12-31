@@ -50,6 +50,14 @@ for line in sys.stdin:
     elif word == "track" and mood != "quiet":
         number += 1
         begin(SONGS.get(rest[0], SONGS["spotify:playlist:other"]), rest[0] if rest[0].startswith("spotify:track:") else "spotify:track:Clocks%016d" % number, not rest[0].startswith("spotify:track:"))
+    elif word == "dance" and mood != "quiet":                 # one song from one second on, and then the list behind it
+        begin(SONGS.get(rest[0], ("A Song to Dance", "Somebody", "Album")), rest[0], True)
+        at = float(rest[1])
+        tell(clock=at, when=since, took=0.01, id=rest[0])
+    elif word == "open":
+        tell(app="open")
+    elif word == "where" and state == "playing":
+        tell(clock=at + time.time() - since, when=time.time(), took=0.01, id=song[3])
     elif word == "hunt":                                      # the singer's list has "Clocks" in it, and nothing else
         begin(SONGS["spotify:playlist:other"] if rest[1] == "clocks" else ("Yellow", "Coldplay", "Parachutes"), "spotify:track:Hunted0000000000000001", True)
     elif word == "again" or word == "back" and at + time.time() - since > 3:

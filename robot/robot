@@ -95,7 +95,7 @@ if s.get("wifi"):
 elif p:
     print("Boop:       its own screens are not on the line since %s" % time.strftime("%I:%M %p", time.localtime(p["at"])).lstrip("0"))
 print("Robot:      %s%s" % ({"AI.AGENT": "ready to talk", "DANCE": "on stage", "": "unknown", "LAUNCHER": "on its home screen, where it can't hear you. Tap AI.AGENT on it"}.get(s["app"], "in " + s["app"]), {"idle": ", quiet right now", "listening": ", listening", "speaking": ", talking"}.get(s["robot"], "")))
-print("Stage:      " + {"off": "off (no Bluetooth)", "waiting": "waiting for the DANCE app", "here": "the robot is here"}.get(s["stage"], "show: " + s["stage"]))
+print("Stage:      " + {"off": "off (no Bluetooth)", "waiting": "waiting for the DANCE app", "here": "the robot is here"}.get(s["stage"], s["stage"]))
 print("Reminders:  %d waiting" % s["waiting"])
 print("Calendar:   %s" % ("%d dates known" % s["dates"] if s.get("calendar") else "not connected (robot calendar)"))
 print("Phone:      %s" % ("gets messages" if s.get("pocket") else "gets no messages (robot phone-alerts)"))
@@ -103,11 +103,20 @@ print("Tools used: %d since the start" % s["calls"])
 PY
 }
 
+helpers() {   # the small programs for sound and Spotify, each one only when its source is newer
+    local p
+    for p in player speaker spotify; do
+        [ "$here/app/$p" -nt "$here/app/$p.swift" ] && continue
+        swiftc -O "$here/app/$p.swift" -o "$here/app/$p.new" && mv "$here/app/$p.new" "$here/app/$p" && echo "app/$p is new." && continue
+        rm -f "$here/app/$p.new"; echo "app/$p.swift can't be built, so nothing was changed."; return 1
+    done
+}
+
 case "${1:-}" in
     start) shift; start "$@" ;;
     stop) stop ;;
-    restart) shift; stop && start "$@" ;;
-    again) p="$(pid)" && words="$(ps -ww -o command= -p "$p" | tr ' ' '\n' | grep '^--no-')"; stop && start $words ;;
+    restart) shift; helpers && stop && start "$@" ;;
+    again) p="$(pid)" && words="$(ps -ww -o command= -p "$p" | tr ' ' '\n' | grep '^--no-')"; helpers && stop && start $words ;;
     status) status ;;
     pulse) "$python" "$here/boop/tools/pulse.py" "$here/data/pulse.json" ;;
     health) "$python" "$here/health.py" "${@:2}" ;;
@@ -165,7 +174,7 @@ case "${1:-}" in
     setup)
         [ -x "$python" ] || python3.12 -m venv "$here/.venv" || { echo "This needs Python 3.12."; exit 1; }
         "$python" -m pip install --quiet --disable-pip-version-check -r "$here/requirements.txt" &&
-        for p in player speaker spotify; do [ "$here/app/$p" -nt "$here/app/$p.swift" ] || swiftc -O "$here/app/$p.swift" -o "$here/app/$p" || exit 1; done &&
+        helpers &&
         "$here/app/make_app.sh" && echo "Everything is ready. Start it with: robot start" ;;
     *) sed -n '2,/^set /p' "$0" | sed -e '$d' -e 's/^# \{0,1\}//' ;;
 esac

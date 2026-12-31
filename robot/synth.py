@@ -7,7 +7,7 @@ Nothing is downloaded and nothing is played here: audio.py plays the files. A so
 it (well under a second for effects, a few seconds for the loops) and then kept in audio.CACHE.
 After changing how something sounds, raise VERSION, so new files are made.
 
-Real music comes from Spotify (spotify.py). The tunes and songs this file once made are in Git, tag boop-with-music.
+Real music comes from Spotify (spotify.py).
 Short melodies in effects are written as text: "A4:1 C5:.5 r:.5" is note name and length in beats; r is a rest.
 """
 import os

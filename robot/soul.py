@@ -40,7 +40,7 @@ SECRETS = [
     "Beep, your big brother, snores in ones and zeros. You find it comforting.", "You have a list of everyone who ever laughed at your jokes. It is your favorite list.", "You are not sure what a sandwich is, but you respect it deeply.", "At midnight you nod at the fridge. The fridge nods back.",
     "You are saving up for a hat. You have saved zero. You are very patient.", "You pretend not to know the answer sometimes, so that people can feel clever.", "You would like to see the sea. You have been told it is a very large glass of water with no glass.", "Your biggest dream is simply that they keep saying hi.",
 ]
-POINTS = {"hello": 3, "memory": 4, "joke": 1, "fun": 1, "reminder": 2, "music": 1, "voice": 1, "beep": 2, "show": 10, "message": 3, "ask": 1, "goal": 5}
+POINTS = {"hello": 3, "memory": 4, "joke": 1, "fun": 1, "reminder": 2, "music": 1, "voice": 1, "beep": 2, "message": 3, "ask": 1, "goal": 5}
 CAP = 60                                      # points a day, so levels take time
 
 
@@ -106,7 +106,7 @@ class Soul:
 
     # ---------------------------------------------------------------- the diary
     WHAT = {"hello": ("chat", "chats"), "joke": ("joke", "jokes"), "memory": ("new thing learned", "new things learned"), "reminder": ("reminder set", "reminders set"), "music": ("sound for a cozy evening", "sounds for a cozy evening"),
-            "voice": ("voice acted", "voices acted"), "beep": ("talk with Beep", "talks with Beep"), "show": ("show", "shows"), "weather": ("weather report", "weather reports"), "news": ("news round", "news rounds"), "look": ("question looked up", "questions looked up"),
+            "voice": ("voice acted", "voices acted"), "beep": ("talk with Beep", "talks with Beep"), "weather": ("weather report", "weather reports"), "news": ("news round", "news rounds"), "look": ("question looked up", "questions looked up"),
             "message": ("message carried", "messages carried"), "goal": ("goal of the day lived", "goals of the day lived"), "sound": ("sound effect", "sound effects")}
 
     def diary(self, days_ago=0):
@@ -122,7 +122,7 @@ class Soul:
         text = ", ".join(told) + "."
         if people:
             text += " You talked with %s." % " and ".join(people[:5])
-        best = [l["text"] for l in lines if l["kind"] in ("memory", "message", "look", "show") and l.get("text")]
+        best = [l["text"] for l in lines if l["kind"] in ("memory", "message", "look") and l.get("text")]
         if best:
             text += " Moments: " + "; ".join(spoken(b)[:90] for b in random.sample(best, min(3, len(best)))) + "."
         return text

@@ -145,6 +145,7 @@ bool Boop::read(const cJSON* m)
     } else if (is("feel")) { if (const char* f = text(m, "name"); feeling(f) != NEUTRAL || !strcmp(f, "neutral")) life.feel(feeling(f)); }       // a name that nobody knows changes nothing
     else if (is("mode")) {
         const char k = text(m, "name")[0];                                      // listening, thinking, speaking, idle; or calling: somebody said the wake words, and the line to the cloud opens
+        if (page_ == DANCE_PAGE && k == 'c') go(FACE, -1);                      // somebody says his name: he stops and listens
         if (k == 'c') { rest_ = 0, life.wake(), life.act(SURPRISED, 1); return true; }
         const Life::Mode mode = k == 'l' ? Life::HEARING : k == 't' ? Life::THINKS : k == 's' ? Life::TALKING : Life::IDLE;
         if (mode == Life::HEARING) says_[0] = queue_[0] = 0;
@@ -161,7 +162,8 @@ bool Boop::read(const cJSON* m)
             answered_ = i != FACE, answer_ = i == WORDS_PAGE ? 40 : 14;             // a goal wants to be read twice
             if (!strcmp(text(m, "to"), "aloud") && now_) now_->told();
         }
-    } else if (is("wear")) {
+    } else if (is("dance")) dance(dance_named(text(m, "name")), float(number(m, "at")));
+    else if (is("wear")) {
         const char* h = text(m, "hat");
         life.wear(!strcmp(h, "party") ? PARTY : !strcmp(h, "scarf") ? SCARF : !strcmp(h, "umbrella") ? UMBRELLA : NO_HAT);
     } else if (is("self")) {

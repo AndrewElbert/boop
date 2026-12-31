@@ -1,6 +1,6 @@
-"""Tests the packs of small texts (content/*.json): enough of them, none twice, fit to be spoken. And that no game is left, or offered. Silent.
+"""Tests the packs of small texts (content/*.json): enough of them, none twice, fit to be spoken. And that no game and no show is left, or offered. Silent.
 Run: .venv/bin/python tests/test_texts.py"""
-import collections, datetime as dt, json, re
+import asyncio, collections, datetime as dt, json, re
 from pathlib import Path
 from pretend import brain, check, done, store
 import powers, shows, soul, words
@@ -39,13 +39,24 @@ check("the calm words fit into one line on Boop's screen", not long_, long_)
 form = [w for w in C("words_of_the_day") if set(w) != {"word", "meaning", "example"} or w["example"][-1] not in ".!?"]
 check("words of the day: meaning and example", not form, form[:2])
 
-# ---- the games were taken out on 2026-12-27 (Git tag boop-with-games)
+# ---- the games were taken out on 2026-12-27
 GAME = re.compile(r"trivia|riddle|\bquiz|twenty questions|guess the number|would you rather|scavenger|name that tune|two truths|story relay|simon|freeze dance|let'?s play|tiny mission|\bscores?board", re.IGNORECASE)
 p = brain([dt.datetime(2027, 1, 4, 9, 0, tzinfo=store.ZONE)])
 tools = {t["name"]: json.dumps(t) for t in p.listing()}
 left = {n: GAME.findall(t) for n, t in tools.items() if GAME.search(t) and not (n == "events" and set(x.lower() for x in GAME.findall(t)) == {"trivia"})}          # trivia night in a bar is fine
 check("no tool is a game or offers one (%d tools)" % len(tools), "game" not in tools and not left, left)
-check("no show is a game", not {"simon says", "freeze dance"} & set(shows.SHOWS) and shows.show_name("simon says") is None and shows.show_name("freeze dance") in (None, "hello"), (shows.show_name("simon says"), shows.show_name("freeze dance")))
+
+# ---- the ten shows were taken out on 2026-12-30
+check("no tool is a show", "show" not in tools and not any(hasattr(shows, x) for x in ("SHOWS", "ACTS", "perform")), sorted(tools))
+no = {k: asyncio.run(p.fun(k)) for k in ("a show", "magic show", "perform something")}
+check("whoever asks for a show gets a friendly no", all("no shows" in x and "friendly" in x for x in no.values()) and "Not a show" in tools["fun"], no)
+check("he knows two dances and says so: no others", "Renegade" in tools["dance"] and "Corvette Corvette" in tools["dance"] and "no others" in tools["dance"], tools["dance"])
+check("\"show me a fact\" is no wish for a show", "no shows" not in asyncio.run(p.fun("show me a fun fact")))
+check("no points for shows", "show" not in soul.POINTS)
+SHOW = re.compile(r"\bget ready: |love letter|mood lamp|birthday show|now on stage|pick a show|\bendshow\b|\bstage: magic", re.IGNORECASE)
+left = [(f, l.strip()[:120]) for f in ("app/remote.html", "app/screen.html", "app/character.txt", "README.md", "powers.py", "remote.py") for l in (HERE / f).read_text("utf-8").splitlines() if SHOW.search(l)]
+check("no page, no paper and no tool offers one", not left, left)
+
 check("no kind of fun is a game", not {"mission", "riddle", "game"} & set(powers.Powers.FUN), powers.Powers.FUN)
 check("no points for games", "game" not in soul.POINTS)
 offers = [(f, l.strip()[:120]) for f in ("app/remote.html", "app/screen.html", "app/character.txt") for l in (HERE / f).read_text("utf-8").splitlines() if GAME.search(re.sub(r"Trivia and karaoke|trivia and karaoke", "", l))]

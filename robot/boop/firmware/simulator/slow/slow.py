@@ -23,7 +23,7 @@ import time
 from pathlib import Path
 
 DATA, BACK, CODE = 1.85, 1.75, 1.10                                             # microseconds: to get a line of data, to write one back, to get a line of code
-KINDS = ["Face", "Words", "Trains", "Weather", "Today", "Timers", "Weekend", "Food", "Music", "pop-up", "asleep", "nothing", "talk", "", "made", "big"]
+KINDS = ["Face", "Words", "Trains", "Weather", "Today", "Timers", "Weekend", "Food", "Music", "Dance", "pop-up", "asleep", "nothing", "talk", "made", "big"]
 HALF, MADE, BIG = 320 * 240 // 2, 14, 15                                        # as in slow.c
 work = Path(sys.argv[1]).resolve()
 here = Path(__file__).resolve().parent

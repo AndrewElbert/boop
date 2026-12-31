@@ -25,6 +25,10 @@ git("add", "."); check("also when the files are already added", len(no_secrets.l
 git("commit", "-q", "-m", "two"); check("--all looks at files that are in Git already", no_secrets.look(root)[1] == [] and len(no_secrets.look(root, True)[1]) == 4, no_secrets.look(root, True))
 (root / "b.txt").unlink(); check("a deleted file is no problem", no_secrets.look(root)[:2] == (1, []), no_secrets.look(root))
 put("STATE.md", "The Mac is 192.168" + ".7.9\n"); check("STATE.md may name an address at home", no_secrets.look(root)[1:] == ([], ["STATE.md line 1: an address in the home network"]), no_secrets.look(root))
+noise = b"\0\x07" + b"\x01k3" + b"@q.xy\x02" * 3
+(root / "a.gif").write_bytes(noise); check("the squeezed data of a picture is no mail address", no_secrets.look(root)[1] == [], no_secrets.look(root))
+(root / "a.gif").write_bytes(noise + b"\0Artist\0Some Body <some.body" + b"@mail.org>\0" + noise); check("but the one of who made it is", [b.split(": ")[1] for b in no_secrets.look(root)[1]] == ["an e-mail address"], no_secrets.look(root))
+(root / "a.gif").write_bytes(noise + KEY.encode() + noise); check("and a secret in a picture is one", [b.split(": ")[1] for b in no_secrets.look(root)[1]] == ["something from point.txt"], no_secrets.look(root)); (root / "a.gif").unlink()
 second = root.parent / (root.name + "-second"); git("worktree", "add", "-q", str(second)); (second / "e.txt").write_text("url = " + KEY + "\n")
 check("a second copy of the project has no secrets, so they are taken from the first", [b.split(":")[0] for b in no_secrets.look(second)[1]] == ["e.txt line 1"], no_secrets.look(second)); shutil.rmtree(second)
 shutil.rmtree(root)

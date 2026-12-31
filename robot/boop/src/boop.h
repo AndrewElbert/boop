@@ -4,6 +4,7 @@
 //   Boop    begin(), then tick() for every picture; message() for news from the brain; touch(), pet(), shake() for hands
 #pragma once
 #include <cmath>
+#include "dance.h"
 #include "ui.h"
 
 struct cJSON;
@@ -19,7 +20,9 @@ struct Host {
     virtual void menu() {}                                  // leave this program: M5Stack's menu
 };
 
-enum PageId : uint8_t { FACE, WORDS_PAGE, TRAIN_PAGE, WEATHER, TODAY, TIMER_PAGE, OUT_PAGE, SPOT_PAGE, MUSIC_PAGE, PAGES };      // in the order in which a finger finds them: the words for the day come first
+enum PageId : uint8_t { FACE, WORDS_PAGE, TRAIN_PAGE, WEATHER, TODAY, TIMER_PAGE, OUT_PAGE, SPOT_PAGE, MUSIC_PAGE, PAGES,      // in the order in which a finger finds them: the words for the day come first
+                        DANCE_PAGE = PAGES,             // no finger finds this one: the brain opens it, and it goes by itself
+                        NO_PAGE };                      // nothing is there yet
 
 class Boop;
 
@@ -45,8 +48,9 @@ Page* make_page(PageId id, Boop& app);
 Page* make_weekend(Boop& app);                              // weekend.cpp: a list of ideas
 Page* make_spot(Boop& app);                                 // and the restaurant
 Page* make_words(Boop& app);                                // words.cpp
+Page* make_dance(Boop& app);                                // pages.cpp
 struct About { const char* name; const char* icon; Ink tint; };
-extern const About ABOUT[PAGES];
+extern const About ABOUT[PAGES + 1];                        // the last one is the stage
 
 class Boop {
 public:
@@ -109,10 +113,15 @@ public:
     bool flicked(int far) const { return down_t_ < 0.4f && (far > 24 || far < -24); }            // a short quick move. Its speed is hard to measure in two or three pictures
     bool listens() const { return stop_ != nullptr; }       // the corner at the top right is taken
     void settle() { new_ = 0.4f; }                          // something else is on the screen from now on
+    void dance(Dance d, float at);                          // he dances, and the song is so many seconds after its first count. The brain goes on telling it, because two clocks never run alike. Earlier than -15: it is not there yet
+    bool dances() const { return page_ == DANCE_PAGE && pop_ == NONE; }
+    Dance which_dance() const { return dance_; }
+    float dance_time() const { return dance_t_; }
+    Stance stance() const;                                  // the head and the lights: in a dance as the dance wants it, or else as his face does
 
 private:
     enum Pop : uint8_t { NONE, PANEL, RINGING, NOTE_POP, MAIL_POP, SELF_POP, DETAILS };
-    PageId page_ = PAGES;
+    PageId page_ = NO_PAGE;
     Page* now_ = nullptr;
     lv_obj_t* root_ = nullptr;
     lv_obj_t* overlay_ = nullptr;
@@ -143,6 +152,10 @@ private:
     uint32_t rang_ = 0;                                     // when the thing was due that rang here for the last time
     double seen_ = 0, came_ = 0;                            // when the brain was there for the last time, and when it came (back)
     uint32_t news_ = 0;                                     // the mark of the new warning
+    Dance dance_ = NO_DANCE;
+    float dance_t_ = 0, dance_off_ = 0, dance_early_ = -99; // seconds since its first count; so much his clock still has to catch up with the song; the best of the messages that say he is early
+    float dance_over_ = 0;                                  // he has just stopped: so many seconds a message about that dance may still be on its way
+    int dance_late_ = 0;                                    // so many of those came one after the other
     bool note_due_ = false;
     float dawn_in_ = 0;                                     // somebody got up: in so many seconds the sun rises
     // the gesture that is going on

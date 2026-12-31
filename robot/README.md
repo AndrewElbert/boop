@@ -7,7 +7,7 @@ something real, such as a reminder, the weather or a joke, that cloud asks this 
 you ── voice ──> robot ── Wi-Fi ──> XiaoZhi cloud ── asks for a tool ──> this Mac (service.py)
                    ^                                                        │
                    ├── USB cable or Wi-Fi: its screen, and when it talks <──┤
-                   └── Bluetooth: shows, only in the DANCE app          <───┘── loudspeaker, phone page, big screen
+                   └── Bluetooth: head, face, lights, only in DANCE     <───┘── loudspeaker, phone page, big screen
 ```
 
 ## Every day
@@ -67,10 +67,10 @@ Wake the robot with **"Hi, Stack Chan"**. The question may follow in the same br
 | Exact numbers | "18 percent tip on 64 dollars split three ways." "How many days until July 4?" "Roll two dice." |
 | Languages | "How do you say good night, dear mom, in Russian?" The laptop says it with a Russian voice. 18 languages. |
 | Music, from your Spotify app | "Play Espresso by Sabrina Carpenter." "Something for cooking." "Play my gym playlist." "More like this." "Something like Coldplay." "Next." "Play it again." "What song is this?" "Louder." "Stop in 30 minutes." "Wake me up at 7 with jazz." Needs the Spotify app on the Mac, somebody logged in there, and one click on Allow. |
+| Two dances from TikTok | "Dance the Renegade." "Do Corvette Corvette." The song comes from Spotify and begins about five seconds before the first step. On his screen he has arms and legs, and his real head and his lights dance along. A finger on the screen or his name ends it, and the music from before comes back. The phone page has two buttons for it, under Sounds. |
 | Sounds | "Play rain." "A fireplace, please." "Stop it in 30 minutes." "Give me a drumroll." |
 | Beep, its big brother | "Ask Beep what he thinks of you." "Argue with Beep about pizza." |
 | Stories | "Tell a story with a giant and a mouse, with their voices." |
-| Shows | "Get ready for the magic show." Then open DANCE on the robot. There is a birthday show, a countdown for New Year's Eve that waits for the real midnight, comedy, a story, and a good night. |
 | About itself | "How do you feel?" "What did you dream?" "What level are you?" |
 | On your phone | "Send the shopping list to my phone." "Ring my phone, I can't find it." After `robot phone-alerts`. |
 | This house | "Is everything working in the home lab?" "Is GitHub down, or is it me?" "How fast is the internet?" "How much space is left on the laptop?" |
@@ -88,7 +88,7 @@ People and coding agents start with [AGENTS.md](AGENTS.md): which file does what
 | It mishears words or stops in the middle | Weak Wi-Fi. Move the robot closer to the router. |
 | After a power cut it does not react at all | It stands on its home screen and cannot hear. Tap AI.AGENT. For good: Setup, AI.Agent, General, turn on "Start AI Agent on boot". Boop's own program always opens its face by itself. |
 | It does not know a new power | Tell it a second time, or `robot restart`: its cloud reads the list of powers only when the line is new. |
-| The shows never start | Robot: swipe up from the bottom and open DANCE (with Boop's own program: pull down, tap the battery, then "M5Stack menu"). Mac: System Settings, Privacy & Security, Bluetooth, allow "Beep Robot". The phone app must not be connected to the robot. |
-| After a show it stays in the menu | On the robot: Setup, AI.Agent, General, turn on "Start AI Agent on boot". With Boop's own program: tap AI.AGENT, or wait five minutes, then it comes back by itself. |
+| The phone page can't move the head | Robot: swipe up from the bottom and open DANCE (with Boop's own program: pull down, tap the battery, then "M5Stack menu"). Mac: System Settings, Privacy & Security, Bluetooth, allow "Beep Robot". The phone app must not be connected to the robot. |
+| After DANCE it stays in the menu | On the robot: Setup, AI.Agent, General, turn on "Start AI Agent on boot". With Boop's own program: tap AI.AGENT, or wait five minutes, then it comes back by itself. |
 | The phone page does not open | Same Wi-Fi? Run `robot phone` and scan again, the Mac's address may have changed. |
 | The Mac gets slow and Activity Monitor shows `coreaudiod` near 100 % | The Mac's sound system is behind, this happened once while many tests ran at the same time. It recovers by itself. Faster: open Audio MIDI Setup, change the speaker's format to another one and back. |

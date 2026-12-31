@@ -148,7 +148,7 @@ async def main():
             except asyncio.TimeoutError: return None
             return fake
         async def connect(self, device): return device
-    director = Director(store, room, Air()); powers = Powers(store, room, clock, soul, director)
+    director = Director(store, room, Air()); powers = Powers(store, room, clock, soul)
     page = remote.Remote(store, room, clock, soul, powers, Link(), director)
     page_, asked, soon = page, [], store.now() + dt.timedelta(minutes=5)                # made-up trains and storms: these tests need no internet
     async def wall(settings, now): asked.append("wall"); return [{"color": "#e5534f", "line": "Red Line", "route": "Red", "to": "Alewife", "stops": [{"name": "Davis", "at": [soon.timestamp()], "walk": 0}]}]
@@ -195,7 +195,7 @@ async def main():
         jobs += [asyncio.ensure_future(p.listen()), asyncio.ensure_future(screen.listen())]
         await ws.send(json.dumps({"key": key, "role": "phone"})); await ws2.send(json.dumps({"key": key, "role": "screen"}))
         w = await p.wait(lambda m: m["type"] == "welcome")
-        check("welcome has everything", w and all(len(w[k]) > 5 for k in ("shows", "faces", "colours", "styles", "effects", "calm")) and "call" not in w["styles"], w)
+        check("welcome has everything", w and all(len(w[k]) > 5 for k in ("faces", "colours", "styles", "effects", "calm")) and "call" not in w["styles"], w)
         s = await p.state(lambda m: True)
         check("the state arrives", s and s["cloud"] == "on" and s["stage"] == "waiting" and abs(s["now"] - time.time()) < 5, s)
 
@@ -350,17 +350,15 @@ async def main():
             if not nerve.attached: break
             await asyncio.sleep(.02)
         check("when it hangs up, the Mac notices", not nerve.attached and not nerve.wifi and "robot" not in page_.open.values()); del nerve.write
-        n = await p.press(do="show", name="magic"); check("a show waits for the stage", n["good"] and "DANCE" in n["text"] and await p.state(lambda m: m["queued"] == ["magic"]), n)
-        ready.set()
-        check("it starts by itself", await p.state(lambda m: m["stage"] == "magic", 8))
-        n = await p.press(do="feel", name="happy"); check("hands off while a show runs", n["good"] is False and "show is running" in n["text"], n)
-        n = await p.press(do="endshow"); check("it can be stopped", n["good"] and await p.state(lambda m: m["stage"] == "here", 6), n)
+        n = await p.press(do="head", yaw=5, pitch=15); check("without the stage the head can't be moved, and it says why", n["good"] is False and "DANCE" in n["text"], n)
+        ready.set(); check("he is on stage as soon as DANCE is open", await p.state(lambda m: m["stage"] == "here", 8))
+        n = await p.press(do="show", name="magic"); check("there is no button for a show any more", n["good"] is False and "don't know that button" in n["text"], n)
         for c in ({"do": "head", "yaw": 20, "pitch": 30}, {"do": "feel", "name": "love"}, {"do": "light", "left": "#ff0000", "right": "#0000ff"}): await ws.send(json.dumps(c))
         await asyncio.sleep(0.6)
         check("the puppet moves", abs(fake.yaw - 20) < 1 and fake.mood == "love" and fake.want["rgb"]["left"] == "#ff0000", (fake.yaw, fake.mood, fake.want["rgb"]))
         n = await p.press(do="ask", text="what time is it"); check("asking is explained on stage", n["good"] is False and "AI AGENT" in n["text"], n)
         await ws.send(json.dumps({"do": "say", "text": "I am on stage"})); await asyncio.sleep(0.5)
-        check("on stage the robot says it itself", fake.busy or director.can_talk)
+        check("on stage the robot says it itself", fake.busy or director.on_stage)
         n = await p.press(do="restart"); check("no restart without a cable", n["good"] is False, n)
         await ws.send(json.dumps({"do": "hush"})); check("hush", await p.state(lambda m: m["music"] is None and not m["ringing"]))
         fake.vanish(); check("the robot leaves", await p.state(lambda m: m["stage"] == "waiting", 6))

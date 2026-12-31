@@ -3,6 +3,7 @@ export const FEELINGS = ["neutral", "happy", "laughing", "funny", "sad", "angry"
   "delicious", "kissy", "confident", "sleepy", "silly", "confused", "listening", "asleep", "bliss", "ouch", "booped", "woozy", "yawning", "proud"];
 export const PAGES = ["Face", "Words", "Trains", "Weather", "Today", "Timers", "Weekend", "Food", "Music"];
 
+export const DANCES = ["renegade", "corvette"];
 export const DREAMS = ["train", "sheep", "duck", "pizza", "space"];
 
 export async function load(bytes, host = {}, seed = 7) {

@@ -16,8 +16,8 @@ Words used here:
 - **Page**: today's phone page, `app/remote.html`. The app replaces it.
 - **App**: the Android app that you will build.
 - **AI AGENT**: the app on the robot in which it hears and talks.
-- **Stage**: the app DANCE on the robot. Only while it is open can the brain move the head, change face and lights, and play
-  shows. The robot does not listen to anybody then.
+- **Stage**: the app DANCE on the robot. Only while it is open can the brain move the head and change
+  face and lights. The robot does not listen to anybody then.
 - **Epoch**: seconds since 1970 as a number, often with decimals. Not milliseconds.
 
 Contents: [1 Purpose and rules](#1-what-the-app-is-for-and-the-rules) ·
@@ -35,7 +35,7 @@ Contents: [1 Purpose and rules](#1-what-the-app-is-for-and-the-rules) ·
 ## 1. What the app is for, and the rules
 
 Boop is a small robot on a desk (StackChan, made by M5Stack). People talk to it. The brain gives it reminders, music,
-trains, memory and shows. The app is the remote control for the two people who live with it: it shows what Boop does and
+trains, memory. The app is the remote control for the two people who live with it: it shows what Boop does and
 what is planned, and it presses the buttons.
 
 The page does this already ([5](#5-what-the-page-does-today-the-feature-list)). An app is worth building for what a page
@@ -64,7 +64,7 @@ The rules. They count more than any feature:
 7. **Simple words on every button.** "Stop", "Play", "Add it", "5 more minutes". Not "Dismiss", "Submit" or "Sync".
    The Mac is called "the laptop".
 8. **The app does not talk to the robot itself.** No Bluetooth, no requests to the robot's cloud. While a phone is
-   connected to the robot by Bluetooth, the brain's shows cannot start (`README.md` in `robot/`, "If it fails").
+   connected to the robot by Bluetooth, the brain cannot move it (`README.md` in `robot/`, "If it fails").
 9. **Never "Unbind & Reset" in M5Stack's app**, and never build anything that does the same
    ([7](#7-m5stacks-own-app)).
 10. **The brain is right.** The app shows what the last `state` says. After a button, wait for the next `state` (about
@@ -90,11 +90,11 @@ What still works when something is missing:
 
 | Missing | Boop | App |
 | --- | --- | --- |
-| The Mac is off or asleep, or the brain is stopped | Talks, but has none of our tools: no reminders, lists, trains, songs or shows | No connection. It can show what it saved ([4.8](#48-time-and-old-data)) |
-| Internet (the Wi-Fi works) | Cannot talk: its ears and its mind are in the cloud | Connected. Reminders, lists, facts, messages, calm sounds, `say` and shows work. Songs, weather, trains, events and a new town do not |
+| The Mac is off or asleep, or the brain is stopped | Talks, but has none of our tools: no reminders, lists, trains or songs | No connection. It can show what it saved ([4.8](#48-time-and-old-data)) |
+| Internet (the Wi-Fi works) | Cannot talk: its ears and its mind are in the cloud | Connected. Reminders, lists, facts, messages, calm sounds and `say` work. Songs, weather, trains, events and a new town do not |
 | Home Wi-Fi | Cannot talk | No connection |
 | USB cable | Works | `cable` and `restart` are `false`, `robot` is `unknown`, `app` is empty. No `heard`, `said`, `woke` in the log. `ask` cannot tell whether it was heard. `restart` fails |
-| Bluetooth on the Mac | Works | `stage` is `off`: no shows, no head, no lights |
+| Bluetooth on the Mac | Works | `stage` is `off`: no head, no faces, no lights |
 | The phone is not at home | Works | No connection. New messages come only through ntfy ([6](#6-messages-when-the-app-is-closed)) |
 
 Reminders ring on the Mac's loudspeaker. When the Mac was asleep they ring late or are skipped (`clock.py`).
@@ -207,12 +207,12 @@ Shortened example:
 {
   "type": "welcome",
   "name": "Boop",
-  "shows": [{"id": "hello", "about": "A quick hello: the robot shows its eyes, lights, feelings and moves."}, {"id": "mood lamp", "about": "Slow colours and a calm sound for ten minutes. Takes a sound: ocean, rain, night."}],
   "faces": ["neutral", "happy", "laughing"],
   "colours": {"off": "#000000", "red": "#ff0000", "warm": "#ff7830"},
   "styles": ["beep", "cute", "calm", "grandma", "spanish"],
   "effects": ["drumroll", "tada", "sad trombone"],
   "calm": ["rain", "ocean", "fireplace"],
+  "dances": [{"id": "renegade", "name": "Renegade", "steps": "Jalaiah Harmon"}],
   "talk": [{"kind": "mac", "text": "Dinner is ready!", "at": 1798473835.0}]
 }
 ```
@@ -220,15 +220,15 @@ Shortened example:
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `name` | string | The robot's name |
-| `shows` | list | The shows for the stage, 10 today |
-| `shows[].id` | string | What `show` wants. Also the title, with a capital letter |
-| `shows[].about` | string | One sentence for people |
 | `faces` | list of strings | For `feel` |
 | `colours` | object | For `light` |
 | `colours.<name>` | string | `#rrggbb`, the real light. `off` is black |
 | `styles` | list of strings | Voices for `say`: characters first, then languages. The page calls `beep` "Beep" |
 | `effects` | list of strings | Short sounds for `effect`, about 70 |
 | `calm` | list of strings | Calm sounds for `music` |
+| `dances` | list of objects | The dances that Boop knows, for `dance` |
+| `dances[].id`, `dances[].name` | string | What `dance` wants, and what the button says |
+| `dances[].steps` | string | Who made up the steps. Name them next to the dance |
 | `talk` | list | The last 40 lines of the log, oldest first |
 | `talk[].kind`, `talk[].text`, `talk[].at` | | As in [4.4](#44-talk), but without `type` |
 
@@ -242,9 +242,10 @@ Example with every field. The values are made up, the lists are shortened:
 ```json
 {
   "type": "state", "now": 1798473797.954,
-  "cloud": "on", "cable": true, "restart": true, "robot": "idle", "app": "AI.AGENT", "stage": "waiting", "way": "swipe up from the bottom", "queued": ["magic"],
+  "cloud": "on", "cable": true, "restart": true, "robot": "idle", "app": "AI.AGENT", "stage": "waiting", "way": "swipe up from the bottom",
   "music": {"kind": "song", "name": "Clocks", "by": "Coldplay", "playing": true, "began": 1798473798, "at": 0, "length": 175, "cover": "0000000000000007"},
   "volume": 0.6,
+  "dancing": "",
   "songs": {"hint": "", "picks": ["Gym", "Focus", "Lofi"], "own": [{"name": "gym", "title": "Leg Day"}]},
   "reminders": [
     {"id": 1, "kind": "timer", "what": "pasta", "at": 1798474511.438, "made": 1798473791.0, "repeat": "", "again": "", "label": "pasta in 12 minutes, at 11:15 AM"},
@@ -282,9 +283,8 @@ Example with every field. The values are made up, the lists are shortened:
 | `restart` | boolean | The command `restart` works. It needs the real cable |
 | `robot` | string | What the robot does, read over the cable: `idle` (asleep, waits for "Hi, Stack Chan"), `connecting`, `listening`, `speaking`, or `unknown`. Rare: `starting`, `activating`, `upgrading`, `wifi_configuring`, `notifying`, `audio_testing`, `fatal_error`, `invalid_state` ([source](https://github.com/78/xiaozhi-esp32/blob/v2.5.2/main/device_state_machine.cc)). Expect others |
 | `app` | string | The app that is open on the robot: `AI.AGENT` (here it can talk), `LAUNCHER` (its home screen), `DANCE` (the stage), `AVATAR`, `SETUP`, `EZDATA`, `APP.CENTER` and others. Empty: nobody knows |
-| `stage` | string | `off`: the brain runs without Bluetooth. `waiting`: the robot is not on stage. `here`: on stage and free. Anything else: the `id` of the show that runs |
+| `stage` | string | `off`: the brain runs without Bluetooth. `waiting`: the robot is not on stage. `here`: on stage |
 | `way` | string | How somebody gets from the talking face to DANCE, the stage. Half a sentence: "On the robot, `way`, then open DANCE." It depends on the robot's program: "swipe up from the bottom", or "pull down from the top, tap the battery, then M5Stack menu" |
-| `queued` | list of strings | Shows that wait for the stage, at most 5. Each is forgotten after 20 minutes |
 
 **Music and sounds**
 
@@ -300,6 +300,7 @@ Example with every field. The values are made up, the lists are shortened:
 | `music.cover` | string | The `id` of the `cover` message for this song. Empty: no picture |
 | `volume` | number | 0 to 1. Of Spotify while a song is on, else of the calm sounds |
 | `songs.hint` | string | Empty: songs work. Else the reason why not, ready to show |
+| `dancing` | string | The `id` of the dance that is on. Empty: he does not dance |
 | `songs.picks` | list of strings | Up to 6 suggestions, each one a wish for `music`. Own playlists first |
 | `songs.own[].name` | string | An own playlist, as people say it: "gym". Play it with `music`, forget it with `playlist` |
 | `songs.own[].title` | string | Its title on Spotify |
@@ -457,9 +458,7 @@ send it twice. Question and answer appear as `talk`.
 
 | Command | Fields | When it worked | Errors |
 | --- | --- | --- | --- |
-| `{"do": "show", "name": "birthday", "person": "Sam"}` | `name` 40: an `id` from `welcome.shows`; an unknown one starts `hello`. `person` 30, can be missing: who it is for. For `mood lamp` a sound: ocean, rain or night | On stage: "Here we go: birthday!" Else: "Birthday is waiting. On the robot: (`way`), then open DANCE. It starts by itself." | "There is no stage: the robot's brain was started without Bluetooth." |
-| `{"do": "endshow"}` | none | "The show is over." or "No show is running." It also forgets the waiting shows | none |
-| `{"do": "head", "yaw": 20, "pitch": 30}` | Both are needed. `yaw` -45 to 45, plus is left as you look at the robot. `pitch` 5 to 45: 15 is straight ahead, 45 is up | No note | "The robot is not on stage. On the robot: (`way`), then open DANCE." "A show is running." |
+| `{"do": "head", "yaw": 20, "pitch": 30}` | Both are needed. `yaw` -45 to 45, plus is left as you look at the robot. `pitch` 5 to 45: 15 is straight ahead, 45 is up | No note | "The robot is not on stage. On the robot: (`way`), then open DANCE." |
 | `{"do": "feel", "name": "love"}` | `name` 20, from `welcome.faces`. Unknown: nothing happens | No note | As `head` |
 | `{"do": "light", "left": "#ff0000", "right": "blue"}` | `left`, `right`: `#rrggbb` or a name from `welcome.colours`. Without `right` both sides are like `left`. `left` as `auto`: the robot chooses by itself. An unknown color leaves its side as it is | No note | As `head` |
 
@@ -472,11 +471,13 @@ the lights.
 | --- | --- | --- | --- |
 | `{"do": "music", "what": "jazz"}` | `what` 200: a song, an artist, a style, an own playlist, or a calm sound from `welcome.calm` | "Playing Jazz Classics." "Playing the sound of rain." | "I can't find that on Spotify." or a text like `songs.hint` |
 | `{"do": "music", "act": "pause"}` | `act` 10: `play`, `pause`, `next`, `back`, `again`, `stop`, `louder`, `quieter`, `what` | `play`, `pause`, `next`, `back`, `again`: no note. `stop`: "It is quiet now." or "Nothing was playing." `louder`, `quieter`: "The volume is 51 percent now." `what`: "On now: Clocks." or "Nothing is playing." | "No song is on." |
+| `{"do": "dance", "name": "renegade"}` | `name` 20: an `id` or a name from `welcome.dances` | "Renegade, steps by Jalaiah Harmon. The song begins in a moment." With a closed Spotify: "(...) Spotify is closed and opens first, so the song needs about ten seconds." What played before goes on afterwards | "Boop doesn't know that dance." "Somebody talks to Boop right now." "You are dancing already." or a text like `songs.hint` |
+| `{"do": "dance", "act": "stop"}` | `act` 10 | No note: `dancing` gets empty | |
 | `{"do": "volume", "level": 0.4}` | `level` 0.05 to 1 | No note | |
 | `{"do": "playlist", "name": "gym", "link": "https://open.spotify.com/playlist/7legday0000000000000AB"}` | `name` 40, `link` 300 | "Saved: Leg Day. Now say: play gym." | "That is not a Spotify link. In Spotify: Share, Copy link." "Give it a name, such as: gym." |
 | `{"do": "playlist", "drop": "gym"}` | `drop` 30: the name | "Forgotten: gym." | "That one is already gone." |
 | `{"do": "effect", "name": "tada"}` | `name` 40, from `welcome.effects` | No note | "I don't have that sound." |
-| `{"do": "hush"}` | none | No note. Everything is quiet: ringing, music, voices, the show and the waiting shows. This is the button "Quiet!" | none |
+| `{"do": "hush"}` | none | No note. Everything is quiet: ringing, music and voices. This is the button "Quiet!" | none |
 
 Without `act`, `what` can also be an order in words: "stop", "louder", "volume 30". An unknown `act` gets the note "I don't know
 that button."
@@ -532,7 +533,8 @@ Some things work only by voice. "Wake me up with jazz" sets an alarm with a song
 | `{"do": "watch", "stretch": "day", "part": "line"}` | `stretch`: `day`, `week` or `month`, without it `day`. `part`: whose curve you want (`areas[].name` in [4.10](#410-health)), without it the one that matters most | No note. The answer is one message `story`, see [4.12](#412-story), only to you | "Nobody keeps a book about Boop's health here." |
 | `{"do": "off"}` | none. "I have switched him off": no alarm until he is back | "Good. No alarm until he is back." | The same |
 | `{"do": "leave"}` | none. Three repairs have failed, and the owner leaves him as he is. Only offer it when `claude.button` in `story` says so | "Good. He stays as he is." | The same |
-| `{"do": "restart"}` | none. Ends a talk or a show, so ask twice | "The robot is restarting. It needs about ten seconds." | "That only works with the USB cable, and not twice in a row." (within 20 seconds) |
+| `{"do": "restart"}` | none. Ends a talk, so ask twice | "The robot is restarting. It needs about ten seconds." | "That only works with the USB cable, and not twice in a row." (within 20 seconds) |
+| `{"do": "danced", "all": 0}` | `all`: 1 when he has danced to the end, 0 when somebody has stopped him. Only from Boop's own screen. The app never sends it | No note | none |
 | `{"do": "dreamed", "what": "sheep"}` | `what` 20. Only for Boop's own screen. The app never sends it | No note | none |
 | `{"do": "felt", "kind": "state", "text": "listening"}` | Only from the robot: what it hears, says and does. `kind` 10: `state`, `heard`, `said`, `tool`, `woke`. `text` 400. The app never sends it | No note | none |
 | `{"do": "pulse"}` | Only from the robot, once a minute: pictures, memory, battery, crashes. The names stand in `PULSE` in `remote.py`, and there is the list `steps`: how much memory was free at each stage of his start. After a minute in which somebody talked to him there is `voice`, too: 18 numbers about how he spoke (their names stand in `TALK` in `health.py`), and `way`: over which kind of line. The app never sends it | No note | none |
@@ -694,7 +696,7 @@ Memory), a header, and a window that opens when something rings.
 | Part | What it does |
 | --- | --- |
 | Header | Name, one line about what Boop does, the last words that were said, a picture of Boop with a fitting face |
-| Line about Boop | The first that fits: no connection "Looking for the laptop..."; `cloud` is `refused` "The robot's cloud refused the key. Look at the laptop."; something rings "Something is ringing!"; on stage "On stage: magic" or "On stage, waiting for you"; `listening` "Listening"; `speaking` "Talking"; `connecting` "Waking up"; `idle` "Asleep. Say “Hi, Stack Chan”"; no cable "No USB cable, so I can't see what it does"; `AI.AGENT` "Awake somewhere in there"; any other app but `LAUNCHER` "Busy in another app"; else "On its home screen. Open AI AGENT to talk" |
+| Line about Boop | The first that fits: no connection "Looking for the laptop..."; `cloud` is `refused` "The robot's cloud refused the key. Look at the laptop."; something rings "Something is ringing!"; on stage "On stage, waiting for you"; `listening` "Listening"; `speaking` "Talking"; `connecting` "Waking up"; `idle` "Asleep. Say “Hi, Stack Chan”"; no cable "No USB cable, so I can't see what it does"; `AI.AGENT` "Awake somewhere in there"; any other app but `LAUNCHER` "Busy in another app"; else "On its home screen. Open AI AGENT to talk" |
 | "Quiet!" | Always at the same place, never asks back: `hush` |
 | Notes | At the bottom, at least 3.5 seconds, longer for long texts (70 ms for each character), red when `good` is `false`, two at most |
 | No connection | "I can't reach the laptop. Trying again in 8 seconds." and "Try again". All other buttons are off |
@@ -716,8 +718,7 @@ Memory), a header, and a window that opens when something rings.
 
 | Part | What it does | Uses |
 | --- | --- | --- |
-| How to get there | "On the robot, `way`. Open DANCE. The show starts by itself." Only while the robot is not on stage | `stage`, `way` |
-| Shows | A card for each: title, sentence, button. The button says "Get ready" (not on stage), "Start" (on stage), "Waiting" (in `queued`) or "Stop" (runs). One field "Who is it for?" | `show`, `endshow` |
+| How to get there | "On the robot, `way`. Open DANCE." Only while the robot is not on stage | `stage`, `way` |
 | Head | A stick and two sliders, "Look straight ahead". At most 12 messages a second, and only when the value changed | `head` |
 | Faces, lights | A picture for each face. Lights: both, left or right, and "Let the robot choose" (`auto`) | `feel`, `light` |
 | Speak | A text field. The robot says it itself | `say` |
@@ -729,6 +730,7 @@ Memory), a header, and a window that opens when something rings.
 | What is on | Cover, title, artist, time bar, back, play or pause, next. For calm sounds only "Stop". Position: `now - began` while it plays, else `at`, never more than `length` | `music` |
 | Volume | A slider. At most one message in 150 ms. For 2.5 seconds after a touch the page ignores `state.volume`, else the slider jumps back | `volume` |
 | Songs | A wish field, `songs.picks`, own playlists (play, forget, keep a new one with name and link). When `songs.hint` is not empty, only this sentence. After a wish the button waits for the note, at most 20 seconds | `music`, `playlist` |
+| Dances | One button for each of `welcome.dances`. While he dances, his button says "Stop dancing". Hide the part when `songs.hint` is not empty: without a song he does not dance | `dance` |
 | Calm sounds | One button for each | `music` |
 | Soundboard | 12 sounds, then a button that shows all | `effect` |
 
@@ -813,7 +815,7 @@ and line numbers here are from there. The owner keeps using it for the voice and
 | Voice, language, character text, memory, model, speed of the AI | Calls `https://xiaozhi.me/` with a Bearer token (`app/lib/util/xiao_zhi_util.dart:33-50`). The token comes from M5Stack's server (`:143-168`). It finds the AI by the robot's MAC address (`:198-255`) and sends `POST api/agents/{id}/config` (`:363-377`, fields in `app/lib/model/XiaoZhi/agent_create.dart:57-73`) | **No.** The token belongs to M5Stack's developer account. There is no official way for us. `/personality` on the brain has the text to copy into their app |
 | Tools for the AI (MCP address), chat history | The same way | No. Our log has the last 40 lines |
 | Camera, moving the robot from afar | Their server, with keys that are not in the source (`firmware/main/hal/utils/secret_logic/secret_logic.cpp`) | No |
-| Dance: head, face, lights | Bluetooth, only while DANCE is open on the robot | The brain does it already. Use `head`, `feel`, `light`, `show` |
+| Dance: head, face, lights | Bluetooth, only while DANCE is open on the robot | The brain does it already. Use `head`, `feel`, `light` |
 | Wi-Fi setup | Bluetooth, only in the robot's setup | Possible, but leave it to their app |
 | Name, firmware, "Unbind & Reset" | Their server | No. **Never unbind the robot.** Pairing it again needs M5Stack's original firmware, and Boop will run our own |
 
@@ -890,7 +892,7 @@ Each step ends with something the owner can use. Go on only when "done" is true.
 | 5 | Talk: log, ask, say | A question shows `heard`, `tool` and `said`. On stage only "say" is offered |
 | 6 | Sounds: what is on, volume, wishes, playlists, calm sounds, soundboard | The slider never jumps back. The time bar is right after a pause. Without Spotify there is one plain sentence |
 | 7 | Memory: facts, messages, lists, town, restart | Forget and undo. A message can be taken back. Nothing private in a notification on the locked screen |
-| 8 | Stage: shows, head, faces, lights | Smooth with 12 messages a second. The robot stands straight when the screen closes |
+| 8 | Stage: head, faces, lights | Smooth with 12 messages a second. The robot stands straight when the screen closes |
 | 9 | Going out and the restaurant | Links open in the browser, the call opens the phone app and does not dial by itself |
 | 10 | Ring when the app is closed: way A of [6](#6-messages-when-the-app-is-closed), then C | With `adb shell dumpsys deviceidle force-idle` and flight mode an alarm still rings on time. Cancelled ones are gone after the next connection. It works after a restart of the phone |
 | 11 | Extras, only if wanted: share to Boop (text to a list, Spotify link to `playlist`), a "Quiet!" tile, a widget, staying connected at home (way B) | Each one alone, each one can be switched off |
@@ -912,7 +914,7 @@ talks to real people in a real room.
 | --- | --- |
 | nothing | An ordinary day with everything filled in. The robot sleeps in AI AGENT |
 | `empty` | A brand-new robot: no town, no cable, no Spotify, nothing saved. Every list is empty |
-| `stage` | The robot stands on its stage: `head`, `feel`, `light` and the shows work, `ask` does not |
+| `stage` | The robot stands on its stage: `head`, `feel` and `light` work, `ask` does not |
 | `--port 9000` | Another port, for a second one at the same time |
 
 | From | Address for the app |
@@ -937,7 +939,7 @@ In the emulator: Extended controls, Camera, Virtual scene images, Add image
 | 13 lines at once | 4408 for the last one |
 | A phone that lies still | `adb shell dumpsys deviceidle force-idle`, back with `adb shell dumpsys deviceidle unforce` |
 
-What the practice server cannot show: voices (each sentence is two seconds of silence, so the shows are short), how long the
+What the practice server cannot show: voices (each sentence is two seconds of silence), how long the
 real robot takes to hear a question, real covers, slow Wi-Fi, a changed address, and a restart twice in a row (it always works).
 
 ## 11. Questions only the owner can answer

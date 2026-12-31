@@ -36,7 +36,7 @@ The owner does it, one thing at a time, and you read `./robot log 30` and `./rob
 | --- | --- | --- |
 | look at the face | warm cream, dark blue ink, it blinks | blue instead of cream: the two bytes of a color are swapped, `robot/boop_display.cc` |
 | tap the face, swipe left and right, pull down from the top | each finger gets its answer at once, at the right place | mirrored or turned: the touch part in `stackchan_display.cc` (in the patch) |
-| watch its head for a minute | head and eyes look to the **same** side, small and slow moves, level 15 degrees up | head goes against the eyes: the sign in `moveWithSpeed(int(-yaw * 10), ...)`, `robot/boop_robot.cc`. It buzzes or pushes against its end: `./robot original` at once |
+| watch its head for a minute | head and eyes look to the **same** side, slow moves, mostly small ones and about once a minute a long look, level 15 degrees up | head goes against the eyes: the sign in `turn(motion.yawServo(), -yaw)`, `robot/boop_robot.cc`. It buzzes or pushes against its end: `./robot original` at once |
 | "Hi, Stack Chan", then a question | it hears, its words appear under the face, the mouth moves with the voice | the voice stutters: a smaller second number in `./robot trial setting share=62,35,85 --for ...` |
 | "What's the weather?" | the page Weather opens by itself | the line to the Mac: `./robot log`, port 8095 |
 | "Set a timer for one minute" | the timer runs on the screen and rings | |

@@ -8,6 +8,11 @@
 //      15 degrees a second: nothing    24: 8 dB    46: 10 dB    a motor that goes the whole way by itself, as fast as it can: 18 dB
 // So he turns his head slowly, however long the way is. He begins when it is quiet, and when somebody says something he holds still, as people do. In a room that is never quiet he waits for a while and turns it anyway.
 //
+// And in a talk? Until 2026-12-30 his head stood still from his name to the last word, and that looked stiff. Now it goes with his face, but never while somebody may be talking to him:
+//      he thinks    only when the cloud has the words. That somebody pauses for 0.6 seconds is not enough: after every fourth or fifth of those pauses they went on (239 times in 1025 answers)
+//      he speaks    then his own voice is far louder in his ear than his neck, so no sound stops him
+//      he listens   he only comes home from where he was when he spoke: as soon as nobody says anything, or not at all, and the first word stops him
+//
 // Nothing in here knows the chip, so tests/test_voice.py tries it on the Mac.
 #pragma once
 #include <algorithm>
@@ -24,7 +29,13 @@ public:
     static constexpr int64_t SECOND = 1000000;
     static constexpr float TOP = 12;                        // degrees a second
     static constexpr float SIDE = 4, UP = 3;                // for less than that, in degrees, only the eyes move
+    static constexpr float NOD = 2;                         // while he speaks: a nod is smaller than a look around
+    static constexpr int64_t GESTURE = SECOND * 9 / 10;     // from one turn to the next in a talk
+    static constexpr int64_t TAIL = SECOND * 4 / 10;        // so long after his last word what he hears is still himself
+    static bool far(float yaw, float pitch) { return std::fabs(yaw) > 9 || std::fabs(pitch) > 6; }           // a long look around (src/life.cpp): farther than any glance
+    static constexpr int64_t FAR = 2 * SECOND;              // for the way there and back he does not rest longer than that, or the look is over before his head has followed
     enum Does { NOTHING, TURNS, STOPS };
+    enum When { FREE, THINKS, SPEAKS, LISTENS, BUSY };      // free: nobody wants anything from him; busy: the line opens, or he does not even run yet
 
     static Spring spring(float way)                         // one that does not swing, for a way of so many degrees
     {
@@ -40,27 +51,39 @@ public:
     }
     void lost() { known_ = turning_ = false; }              // somebody else moves it. Afterwards it comes back
 
-    // 50 times a second: where the eyes look, in degrees. may: he has nothing else to do; hand: somebody pets him, and he leans against it, however loud that is; rest: from one turn to the next.
-    // often false: he turns only when nobody knows where his head is
-    Does step(int64_t now, float yaw, float pitch, bool may, bool hand, int64_t rest, bool often = true)
+    float yaw() const { return yaw_; }                      // there it turns to, in degrees
+    float pitch() const { return pitch_; }
+    bool side() const { return side_; }                     // has the one motor anything to do for that, and the other? Nobody sees less than a degree, and on its way a motor gets a new order 50 times a second
+    bool up() const { return up_; }
+
+    // 50 times a second: where the eyes look, in degrees. hand: somebody pets him, and he leans against it, however loud that is; rest: from one turn to the next, while he is free.
+    // often false: he only comes home, and only when nobody knows where his head is
+    Does step(int64_t now, float yaw, float pitch, When when, bool hand, int64_t rest, bool often = true)
     {
+        if (!often || when == LISTENS) yaw = pitch = 0;     // to the front, whatever his face does: it learns a moment later than this neck that he listens
+        const bool speaks = when == SPEAKS, deaf = speaks || (hand && when == FREE), talks = speaks || when == THINKS || when == LISTENS;
+        if (speaks) spoke_ = now;
         turning_ = turning_ && now - moved_ < 5 * SECOND;
-        if (turning_ && !hand && began_ > moved_) { lost(); return STOPS; }
-        if (known_ && std::fabs(yaw - yaw_) < SIDE && std::fabs(pitch - pitch_) < UP) { differs_ = 0; return NOTHING; }
-        if (!may) { differs_ = 0; return NOTHING; }
+        const bool somebody = spoke_ && moved_ <= spoke_ + SECOND ? heard_ > std::max(moved_, spoke_ + TAIL) : began_ > moved_;            // right after his own voice there is no silence in which another one could begin
+        if (turning_ && !deaf && somebody) { lost(); return STOPS; }
+        if (known_ && std::fabs(yaw - yaw_) < SIDE && std::fabs(pitch - pitch_) < (speaks ? NOD : UP)) { differs_ = 0; return NOTHING; }
+        if (when == BUSY || (when == LISTENS && (moved_ > spoke_ || now - heard_ < SECOND / 5 || now - spoke_ > SECOND))) { differs_ = 0; return NOTHING; }
         if (!differs_) differs_ = now;
         const int64_t wants = now - differs_;
-        if ((known_ && !often) || wants < SECOND / 4 || (moved_ && now - moved_ < rest)) return NOTHING;
-        if (!hand && heard_ && now - heard_ < 2 * SECOND && wants < 10 * SECOND) return NOTHING;
-        yaw_ = yaw, pitch_ = pitch, moved_ = now, differs_ = 0, known_ = turning_ = true;
+        if ((known_ && !often) || wants < (talks ? SECOND / 10 : SECOND / 4) || (moved_ && now - moved_ < (talks ? GESTURE : far(yaw, pitch) || far(yaw_, pitch_) ? std::min(rest, FAR) : rest))) return NOTHING;
+        if (!deaf && when != LISTENS && heard_ && now - heard_ < (when == THINKS ? SECOND / 2 : 2 * SECOND) && wants < 10 * SECOND) return NOTHING;
+        side_ = !known_ || std::fabs(yaw - yaw_) >= 1, up_ = !known_ || std::fabs(pitch - pitch_) >= 1;
+        if (side_) yaw_ = yaw;
+        if (up_) pitch_ = pitch;
+        moved_ = now, differs_ = 0, known_ = turning_ = true;
         return TURNS;
     }
 
 private:
     std::atomic<int64_t> heard_{0}, began_{0};              // the last sound, and when that began after a silence
-    int64_t moved_ = 0, differs_ = 0;                       // the last turn; and since when the eyes have looked elsewhere
+    int64_t moved_ = 0, differs_ = 0, spoke_ = 0;           // the last turn; since when the eyes have looked elsewhere; and when he spoke last
     float yaw_ = 0, pitch_ = 0;                             // there it has turned to
-    bool known_ = false, turning_ = false;
+    bool side_ = false, up_ = false, known_ = false, turning_ = false;
 };
 
 }  // namespace boop_robot

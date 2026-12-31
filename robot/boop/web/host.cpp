@@ -108,9 +108,11 @@ OUT(where) int where() { return app->where(); }
 OUT(shows) int shows() { return app->life.shows(); }
 OUT(busy) int busy() { return app->busy(); }
 OUT(glow) int glow() { return int(app->glow()); }
+OUT(lights) int lights(int right) { const Stance s = app->stance(); return int(right ? s.right : s.left); }                // on his body, as one sees them
+OUT(danced) float danced() { return app->dances() ? app->dance_time() : -99; }
 OUT(older) void older(double seconds) { app->time += seconds; }                 // for the tests: it has been running for that much longer
-OUT(yaw) float yaw() { float y, p; app->life.head(y, p); return y; }
-OUT(pitch) float pitch() { float y, p; app->life.head(y, p); return p; }
+OUT(yaw) float yaw() { return app->stance().yaw; }
+OUT(pitch) float pitch() { return app->stance().pitch; }
 OUT(work) int work(int what)                                                    // what this picture cost: points measured (0), pixels painted by us (1), strips (3); how full the list of shapes ever was, in percent (2)
 {
     if (what == 2) return Sketch::fullest;

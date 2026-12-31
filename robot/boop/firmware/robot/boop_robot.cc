@@ -52,7 +52,8 @@ using boop::Ink;
 const char* TAG = "boop";
 constexpr int64_t MS = 1000, SECOND = 1000 * MS, MINUTE = 60 * SECOND;
 constexpr float HOME_PITCH = 15;                            // degrees: a robot on a desk looks up at people a little
-constexpr int64_t REST[] = {0, 10 * SECOND, 5 * SECOND, 2500 * MS};             // between two moves of the head, for the levels 1 to 3 of M5Stack's setting
+constexpr float SNAP = 13;                                  // in a dance: 1/s, how stiff the spring is that moves his head, as in M5Stack's own programs. In a quarter of a second he has done four fifths of the way
+constexpr int64_t REST[] = {0, 16 * SECOND, 8 * SECOND, 4 * SECOND};            // between two moves of the head, for the levels 1 to 3 of M5Stack's setting.
 
 std::atomic<Device*> device{nullptr};
 boop::Line* line;
@@ -119,8 +120,9 @@ void tell_mac(const char* kind, const char* text)                              /
 
 struct Robot : boop::Body {
     std::atomic<int> lamp{-1};
-    std::atomic<Ink> glow{0};
+    std::atomic<Ink> left{0}, right{0};
     std::atomic<float> yaw{0}, pitch{0};
+    std::atomic<bool> dances{false};
 
     void send(const char* json) override
     {
@@ -175,7 +177,7 @@ struct Robot : boop::Body {
         return uint32_t(t);
     }
 
-    void pose(Ink g, float y, float p) override { glow = g, yaw = y, pitch = p; }
+    void pose(const boop::Stance& s, bool d) override { left = s.left, right = s.right, yaw = s.yaw, pitch = s.pitch, dances = d; }
 } robot;
 
 struct Cable : boop::Doorman {
@@ -236,31 +238,51 @@ Neck neck;
 void move_head(int64_t now)                                                     // the eyes are quick, the head comes after them: not for every glance, and slowly
 {
     static const int level = [] { const int l = hal_bridge::get_xiaozhi_config().idleRandomMovementLevel; return l < 0 ? 0 : l > 3 ? 3 : l; }();
+    auto& motion = GetStackChan().motion();
+    static float side = 0, up = 0;
+    if (robot.dances) {                                                         // the music is louder than his neck, and nobody talks to him: so it goes with the beat, and not with the ear. In half a minute it is over
+        const auto go = [](stackchan::motion::Servo& motor, float to, float& was) { if (fabsf(to - was) >= 1) motor.moveWithSpringParams(int(to * 10), SNAP * SNAP, 2 * SNAP), was = to; };
+        if (level) go(motion.yawServo(), -fmaxf(-25, fminf(25, robot.yaw)), side), go(motion.pitchServo(), HOME_PITCH + fmaxf(-8, fminf(14, robot.pitch)), up);
+        neck.lost();                                                            // and then it comes home
+        return;
+    }
+    side = up = 1000;                                                           // nobody knows it any more when the next dance begins
     if (now < head_free) { neck.lost(); return; }                               // wherever it looks then, afterwards it comes back
     const float yaw = dark ? 0 : fmaxf(-15, fminf(15, robot.yaw)), pitch = fmaxf(-12, fminf(12, robot.pitch)) + (hand ? 4 : 0);        // against the hand that pets it
-    const auto does = neck.step(now, yaw, pitch, ready && talking() == kDeviceStateIdle, hand, hand ? SECOND : dark ? 10 * SECOND : REST[level], level > 0);
-    auto& motion = GetStackChan().motion();
+    const DeviceState s = talking();
+    const auto when = !ready ? Neck::BUSY : s == kDeviceStateIdle ? Neck::FREE : s == kDeviceStateSpeaking ? Neck::SPEAKS : s != kDeviceStateListening ? Neck::BUSY
+                    : shown == THINKS && !guessed ? Neck::THINKS : Neck::LISTENS;                       // guessed: maybe somebody only takes a breath, and then his neck stays quiet
+    const auto does = neck.step(now, yaw, pitch, when, hand, hand ? SECOND : dark ? 10 * SECOND : REST[level], level > 0);
     if (does == Neck::STOPS) { motion.stop(); ESP_LOGI(TAG, "somebody is there: his head holds still"); return; }
     if (does != Neck::TURNS) return;
     const auto turn = [](stackchan::motion::Servo& motor, float to) {           // the motors count in tenths of a degree
         const Spring k = Neck::spring(to - float(motor.getCurrentAngle()) / 10);
         motor.moveWithSpringParams(int(to * 10), k.stiffness, k.damping);
     };
-    turn(motion.yawServo(), -yaw), turn(motion.pitchServo(), HOME_PITCH + pitch);        // for the motor, plus is its own right
+    if (neck.side()) turn(motion.yawServo(), -neck.yaw());                      // for the motor, plus is its own right
+    if (neck.up()) turn(motion.pitchServo(), HOME_PITCH + neck.pitch());
+    static const char* const WHEN[] = {"free", "he thinks", "he speaks", "he listens", "busy"};
+    if (when != Neck::FREE || Neck::far(yaw, pitch)) ESP_LOGI(TAG, "his head: %d to the side, %d up, %s", int(neck.yaw()), int(neck.pitch()), WHEN[when]);          // not every glance: a line costs time
 }
 
 void shine(int64_t now)                                                         // the lights on the body
 {
-    static uint32_t shown = 0;
+    static uint32_t left = 0, right = 0;                                        // what they show
     static int64_t at = 0;
-    if (now < lights_free) { shown = ~0u; return; }                             // whatever color they have then, afterwards it goes
+    if (robot.dances) lights_free = 0;                                          // a color that somebody wished for before the dance is gone, so his own come back after it
+    if (now < lights_free) { left = right = ~0u; return; }                      // whatever color they have then, afterwards it goes
     if (now - at < 100 * MS) return;                                            // one change takes 5 ms on a slow wire that the touch screen needs, too
-    const Ink c = robot.glow;
     const float k = dark ? 0.1f : 0.3f;                                         // twelve bright lights
-    const auto part = [&](int shift, uint32_t steps) { return uint32_t(float(c >> shift & 255) * k) & steps; };
-    const uint32_t want = part(16, 0xF8) << 16 | part(8, 0xFC) << 8 | part(0, 0xF8);         // finer steps they do not know
-    if (want == shown) return;
-    GetHAL().showRgbColor(uint8_t(want >> 16), uint8_t(want >> 8), uint8_t(want)), shown = want, at = now;
+    const auto dimmed = [k](Ink c) {
+        const auto part = [&](int shift, uint32_t steps) { return uint32_t(float(c >> shift & 255) * k) & steps; };
+        return part(16, 0xF8) << 16 | part(8, 0xFC) << 8 | part(0, 0xF8);       // finer steps they do not know
+    };
+    const uint32_t l = dimmed(robot.left), r = dimmed(robot.right);
+    if (l == left && r == right) return;
+    left = l, right = r, at = now;
+    if (l == r) { GetHAL().showRgbColor(uint8_t(l >> 16), uint8_t(l >> 8), uint8_t(l)); return; }
+    for (int i = 0; i < 12; i++) { const uint32_t c = i < 6 ? l : r; GetHAL().setRgbColor(uint8_t(i), uint8_t(c >> 16), uint8_t(c >> 8), uint8_t(c)); }          // the first six are the left ones, as M5Stack says it of his eyes, too: for who looks at him
+    GetHAL().refreshRgb();
 }
 
 void lamp()                                                                     // behind the screen. M5Stack's software knows 9 steps, and every one of them is a message to the power chip
@@ -437,7 +459,7 @@ void save_power()                                                               
     int percent = 0;
     bool charging = false, discharging = false;
     if (!Board::GetInstance().GetBatteryLevel(percent, charging, discharging)) return;
-    const int want = !discharging ? 0 : napping ? 2 : 1;
+    const int want = !discharging || robot.dances ? 0 : napping ? 2 : 1;         // in a dance the Mac tells him where the song is
     if (want == sleepy) return;
     sleepy = want;
     later([] { if (talking() == kDeviceStateIdle) Board::GetInstance().SetPowerSaveLevel(PowerSaveLevel::LOW_POWER); });          // M5Stack's board asks radio() what that means. After a talk it does so by itself

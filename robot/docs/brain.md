@@ -4,7 +4,7 @@ How the Python program works, for a coding agent who wants to change it. Start w
 
 Contents: [One question from start to end](#one-question-from-start-to-end) · [An old tool should know more](#an-old-tool-should-know-more) · [A new tool](#a-new-tool) · [A new button on the phone page](#a-new-button-on-the-phone-page) ·
 [Something new on Boop's screens](#something-new-on-boops-screens) · [Asking the internet](#asking-the-internet) · [Sound](#sound) · [Texts](#texts) · [What it keeps](#what-it-keeps) ·
-[Shows and Bluetooth](#shows-and-bluetooth) · [Tests](#tests) · [Which file does what](#which-file-does-what)
+[The stage and Bluetooth](#the-stage-and-bluetooth) · [Tests](#tests) · [Which file does what](#which-file-does-what)
 
 ## One question from start to end
 
@@ -29,7 +29,7 @@ Most wishes end here: people ask something that an old tool nearly answers. Wher
 | `remember`, `recall`, `message` · `logbook` · `lists` | `memory.py` · `Logbook.did`, `ask`, `every` · in `powers.py` itself |
 | `help_now` · `calculate` | `guide.answer` with `content/guide.json` · `sums.answer` |
 | `news` · `sports` · `look_up` | `web.news` · `web.sports` · `web.wikipedia` and its neighbors |
-| `music`, `sound`, `voice` · `show` | `powers.order` decides what is meant, then `spotify.py` and `room.py` · `director.py`, `shows.py` |
+| `music`, `sound`, `voice` | `powers.order` decides what is meant, then `spotify.py` and `room.py` |
 
 1. **Look what it answers today**, with the box below. Many of these functions take the **first line whose words match**, so a new question often ends in an old drawer. The new line has to stand before the one that catches it too.
 2. Put the new word into the tool's description in `powers.py` as well (`when="... Or a question: rain, wear ..."`). That text is all the cloud knows.
@@ -48,7 +48,7 @@ print(asyncio.run(p.call("weather", {"place": "Boston"})))'
 
 ## A new tool
 
-First ask yourself if an old tool can do it. Every tool costs room: the test allows 32 tools and 20,000 bytes for the whole list, 30 are taken, and the cloud chooses worse when there are more.
+First ask yourself if an old tool can do it. Every tool costs room: the test allows 32 tools and 20,000 bytes for the whole list, 31 are taken (the cloud sees 30 until messages to a phone are set up, `to_phone`), and the cloud chooses worse when there are more.
 
 ```python
 @power("When somebody wants to know how much battery is left in something. Never guess.",       # the cloud decides by this text alone
@@ -146,13 +146,31 @@ at the content.
 
 Outside of it: `~/homelab/secrets/mcp-endpoint.txt` (the access point), `calendars.txt`, `phone-alerts.txt`. The log is `~/homelab/logs/robot.log`; a filter takes the address out of every line.
 
-## Shows and Bluetooth
+## The stage and Bluetooth
 
-The head, the face and the lights can only be moved while the robot's app DANCE is open, and then it hears nobody. `director.py` waits for that, `stage.py` sends, `shows.py` are the plays.
+The head, the face and the lights can only be moved while the robot's app DANCE is open, and then it hears nobody. `director.py` waits for that, `stage.py` sends, `shows.py` is the live control from the phone page and the voice with a moving mouth.
+The ten shows are gone since 2026-12-30: the owner took them out. Whoever asks for one gets a friendly no: the tool `fun` and `app/character.txt` say it.
+The two dances have nothing to do with this stage, see the next chapter.
 
-- With `stage.FakeStage()` a show runs without a robot.
+- With `stage.FakeStage()` all of it runs without a robot.
 - Python started from a terminal or by an agent may not use Bluetooth: macOS ends it at once. Always start it through `Beep Robot.app` (see the top of `app/make_app.sh`).
-- The owner has not allowed Bluetooth yet, so the brain runs with `--no-stage`. Every new build of the app would make macOS ask again: leave `app/launcher.swift` alone if you can.
+- Bluetooth is allowed since the brain runs with the stage (its log says "Bluetooth is ready"). Every new build of the app would make macOS ask again: leave `app/launcher.swift` alone if you can.
+
+## Two dances
+
+"Dance the Renegade": Boop's own program dances, with his screen, his head and his lights, and the song comes from the Spotify app. Who does what:
+
+- **The steps** are in `boop/src/steps.h`, each one with its count in the music ([../boop/README.md](../boop/README.md), "He dances").
+- **The song** and the second at which the steps begin: `content/dances.json`.
+- **The time:** `dance.py` lets him finish his sentence, starts the song about five seconds before the steps, and then tells his screen again and again where the song is:
+  `{"t": "dance", "name": "renegade", "at": 3.21}`, seconds after the first count. Earlier than -15 means: go on stage, the song is not there yet. An empty name ends it. His screen has a clock of its own and follows softly.
+  A message can come late but never early: so one that says "you are early" counts only when four in a row say it, or two when it is more than 0.3 seconds.
+- **Spotify's clock lies at the beginning.** It runs while the song is still on its way over the internet. When the sound really begins, it jumps back to zero, and the second that somebody asked for is forgotten:
+  after one second with an open app, after three with one that was closed. That is why `dance` in `app/spotify.swift` sets the second twice and lets nobody hear the song before (tried with the real app on 2026-12-30: then it never was more than 0.01 seconds off).
+- **Is he behind the music, or ahead of it, on the real robot?** `EARLY` in `dance.py`, in seconds. It is the time that a message needs until the picture is on his glass, minus the time that a sound needs until it is in the room.
+- **It ends** with the last pose, with a finger, with his name, when something rings, when somebody stops the music, or with the button on the phone page. Then the song goes away softly, and what was on before goes on where it was.
+  Somebody presses "pause" or wishes for something else (`leave()` in `dance.py`), or the next song begins in the Spotify app: then nothing from before comes back.
+- While he dances he gets no other news (`_waits()` in `remote.py`).
 
 ## Tests
 
@@ -187,7 +205,8 @@ NET["api.open-meteo.com"] = sky(NOW[0], rain=[(1, 3)])             # what "the i
 | `room.py`, `audio.py`, `synth.py`, `spotify.py`, `cover.py`, `app/*.swift` | everything one can hear, and the album's picture | `sound`, `audio`, `spotify` |
 | `health.py`, `trials.py`, `dashboard.py`, `app/health.html` | watches Boop and the brain, without a model · every change is a trial with an end and a way back · the page about his health ([health.md](health.md)) | `health`, `trials`, `pages` |
 | `monitor.py`, `app/monitor.html`, `app/monitor.swift` | the widget about him that is always on this Mac's screen: the words, the page, the Mac app around it ([health.md](health.md), "The widget on this Mac") | `monitor`, `pages`, `remote` |
-| `stage.py`, `shows.py`, `director.py` | head, face and lights over Bluetooth, the shows | `stage`, `director` |
+| `stage.py`, `shows.py`, `director.py` | head, face and lights over Bluetooth | `stage`, `director` |
+| `dance.py`, `content/dances.json` | the song for a dance, and at which second it is | `dance` |
 | `boop/firmware/robot/voice.h`, `bridge.h`, `called.h`, `boop/firmware/stackchan.patch` | not a part of the brain: Boop's own voice and his talks with the cloud, on his chip ([firmware/README](../boop/firmware/README.md), "His voice") | `voice` |
 | `boop/firmware/components/boop/quick_math.h` | not a part of the brain: the waves in his pictures, worked out quickly on his chip | `waves` |
 | `boop/src/` | not a part of the brain: his screens. `wild` plays mad days on them, with a watchdog for the memory (20 s, `tests/test_wild.py 500` for 500 days) | `panel`, `wild` |

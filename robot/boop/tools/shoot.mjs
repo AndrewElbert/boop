@@ -74,6 +74,9 @@ b.message({ t: "self", battery: 84, plug: 1, wifi: 3, version: "Boop 1" }), b.dr
 b.tap(277, 218), b.run(1), b.shot("how I am"), b.tap(250, 216), b.run(1);
 b.message({ t: "self", battery: 12, plug: 0, wifi: 1, version: "Boop 1" }), b.run(0.6), b.shot("low battery"), b.tap(160, 215), b.run(1), b.shot("how I am, low battery"), b.tap(250, 216), b.run(1);
 b.message({ t: "self", battery: 84, plug: 1, wifi: 3, version: "Boop 1" });
+b.message({ t: "dance", name: "renegade", at: 8.8 }), b.run(0.15), b.shot("the Renegade"), b.message({ t: "dance", name: "", at: 0 }), b.run(1);
+b.message({ t: "dance", name: "corvette", at: -30 });
+b.message({ t: "dance", name: "corvette", at: 11.6 }), b.run(0.15), b.shot("Corvette Corvette"), b.message({ t: "dance", name: "", at: 0 }), b.run(4);
 b.wasm.dark(1), b.run(16), b.shot("night");
 console.log(names.length + " pictures, " + b.sent.length + " commands sent: " + JSON.stringify(b.sent), b.wasm.kilobytes() + " kB memory");
 writeFileSync(join(folder, "names.json"), JSON.stringify(names));

@@ -17,7 +17,7 @@ namespace boop {
 
 struct Body : Host {                                        // what the robot has beside a screen. The task that draws calls these, so none of them may take long
     virtual uint32_t clock(int* zone) = 0;                  // seconds since 1970, and by how many seconds the local time is ahead. 0: nobody has told the time yet
-    virtual void pose(Ink glow, float yaw, float pitch) = 0;        // after every picture: the color for the lights, and where the head would like to look, in degrees
+    virtual void pose(const Stance& s, bool dances) = 0;    // after every picture: the colors for the lights, and where the head would like to look, in degrees. In a dance it goes there at once
 };
 
 class Device {

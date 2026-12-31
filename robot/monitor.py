@@ -25,8 +25,8 @@ OVER = 1200                                                 # "Crashing" ends so
 COMES = ((10, 20), (18, 20))                                # when Claude looks after him every day: the same hours as in the schedule of the Claude app (docs/health.md)
 TOOLS = {                                                   # each tool in "Last: ..."
     "hello": "hello", "remember": "a note", "recall": "his memory", "forget": "forgetting", "message": "a message", "remind": "a reminder", "reminders": "reminders", "lists": "your lists",
-    "trains": "trains", "weather": "weather", "news": "news", "look_up": "a question", "sports": "scores", "calculate": "a sum", "speak_language": "a language", "music": "music", "sound": "a sound",
-    "voice": "his voice", "beep": "Beep", "joke": "a joke", "fun": "something fun", "my_feelings": "his mood", "show": "a show", "house_check": "the house", "my_day": "your day", "logbook": "the logbook",
+    "trains": "trains", "weather": "weather", "news": "news", "look_up": "a question", "sports": "scores", "calculate": "a sum", "speak_language": "a language", "music": "music", "dance": "a dance", "sound": "a sound",
+    "voice": "his voice", "beep": "Beep", "joke": "a joke", "fun": "something fun", "my_feelings": "his mood", "house_check": "the house", "my_day": "your day", "logbook": "the logbook",
     "help_now": "first aid", "nearby": "places nearby", "events": "things to do", "to_phone": "your phone", "morning_quote": "words for today",
 }
 LOOKS = {                                                   # and "Looking up ...", for the ones that look something up

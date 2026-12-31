@@ -86,7 +86,6 @@ label.over { display: block; font-size: 14.5px; color: var(--dim); } label.over 
 #composer { flex: none; position: relative; padding: 10px 14px 12px; background: var(--bg); box-shadow: 0 -1px 0 var(--card2); } #composer .hint { padding: 0 4px; } #composer .chips { padding-top: 4px; padding-bottom: 4px; }
 
 /* stage */
-.lamps { width: 40px; height: 48px; border-radius: 14px; flex: none; position: relative; background: #0c0a13; } .lamps::before, .lamps::after { content: ""; position: absolute; top: 10px; bottom: 10px; width: 6px; border-radius: 3px; } .lamps::before { left: 9px; background: var(--a); box-shadow: 0 0 9px var(--a); } .lamps::after { right: 9px; background: var(--b); box-shadow: 0 0 9px var(--b); }
 .on { box-shadow: 0 0 0 2px var(--pink), 0 0 26px -6px var(--pink); } .steps { counter-reset: s; } .steps li { counter-increment: s; display: flex; gap: 12px; align-items: center; min-height: 40px; } .steps li::before { content: counter(s); width: 30px; height: 30px; border-radius: 50%; background: var(--pink); color: var(--dark); font-weight: 700; display: grid; place-items: center; flex: none; }
 #stick { height: 236px; border-radius: 28px; background: radial-gradient(circle at 50% 74%, #372a4b, var(--card) 70%); box-shadow: inset 0 0 0 1.5px var(--line); position: relative; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; overflow: hidden; }
 #stick::before, #stick::after { content: ""; position: absolute; background: var(--line); } #stick::before { left: 50%; top: 18px; bottom: 18px; width: 1.5px; } #stick::after { top: 74%; left: 18px; right: 18px; height: 1.5px; }
@@ -174,8 +173,7 @@ dialog h2 { font-size: 30px; line-height: 1.15; margin: 8px 0 20px; overflow-wra
     </section>
 
     <section id="stage" aria-label="Stage" hidden><fieldset>
-      <div class="part card on" id="running" hidden><div class="item"><div class="grow"><h2 id="running-name"></h2><p class="hint">The show is on.</p></div><button type="button" class="btn pink" id="endshow">Stop the show</button></div></div>
-      <div class="part card" id="howto"><h2>Get the robot on stage</h2><p class="hint" id="queued-line"></p><ol class="steps"><li id="way"></li><li>Open DANCE. The show starts by itself.</li></ol></div>
+      <div class="part card" id="howto"><h2>Get the robot on stage</h2><p class="hint">Then you can move its head, change its face and its lights, and let it speak with its own mouth. It hears nobody while it is there.</p><ol class="steps"><li id="way"></li><li>Open DANCE. It needs a few seconds, then the controls are here.</li></ol></div>
       <div id="puppet" hidden>
         <div class="part"><h2>Move the head</h2>
           <div id="stick"><span class="way" style="top:12px;left:16px">up</span><span class="way" style="bottom:12px;left:16px">down</span><div id="thumb"></div>
@@ -185,7 +183,6 @@ dialog h2 { font-size: 30px; line-height: 1.15; margin: 8px 0 20px; overflow-wra
         <div class="part"><h2>Make a face</h2><div id="faces" class="faces"></div></div>
         <div class="part"><h2>Lights</h2><div class="seg" role="group" aria-label="Which side"><label><input class="gone" type="radio" name="side" value="both" checked><span>Both</span></label><label><input class="gone" type="radio" name="side" value="left"><span>Left</span></label><label><input class="gone" type="radio" name="side" value="right"><span>Right</span></label></div><div id="dots" class="dots"></div><p style="margin-top:8px"><button type="button" class="btn soft" id="auto-light">Let the robot choose</button></p></div>
       </div>
-      <div class="part"><h2>Shows</h2><div class="stack"><label class="over">Who is it for? You can leave this empty.<input id="show-person" class="field" maxlength="30" autocomplete="off" placeholder="A name"></label><div id="shows" class="cards"></div></div></div>
     </fieldset></section>
 
     <section id="sounds" aria-label="Sounds" hidden><fieldset>
@@ -198,6 +195,7 @@ dialog h2 { font-size: 30px; line-height: 1.15; margin: 8px 0 20px; overflow-wra
           <div id="picks" class="chips"></div>
           <details><summary>Your own playlists</summary><div id="own" class="cards"></div>
             <form id="keep" class="stack"><p class="hint">In Spotify: open the playlist, tap Share, then Copy link. Give it a name, and say “play” and the name.</p><div class="two"><input id="keep-name" class="field" maxlength="30" autocomplete="off" aria-label="Its name" placeholder="Name, like: gym"><input id="keep-link" class="field" maxlength="300" autocomplete="off" inputmode="url" aria-label="Its link" placeholder="Paste the link"></div><button class="btn soft">Keep it</button></form></details></div></div>
+      <div class="part" id="dance-part"><h2>Dances</h2><p class="hint">Boop dances with his screen, his head and his lights. The song comes from Spotify.</p><div id="dances" class="chips"></div></div>
       <div class="part"><h2>Calm sounds</h2><div id="calm" class="chips"></div></div>
       <div class="part"><h2>Soundboard</h2><div id="pads" class="pads"></div><p style="margin-top:10px"><button type="button" class="btn soft" id="all-pads"></button></p></div>
     </fieldset></section>
@@ -376,7 +374,7 @@ const clock = () => Date.now() / 1000 + (offset || 0);
 function tidy(m) {                                  // any message becomes a complete, well-shaped state
   const music = obj(m.music), soul = obj(m.soul);
   return {
-    cloud: str(m.cloud), cable: m.cable !== false, wire: m.cable !== false && m.restart !== false, robot: str(m.robot) || "unknown", app: str(m.app), stage: str(m.stage) || "waiting", way: str(m.way) || "swipe up from the bottom", queued: list(m.queued).map(str),
+    cloud: str(m.cloud), cable: m.cable !== false, wire: m.cable !== false && m.restart !== false, robot: str(m.robot) || "unknown", app: str(m.app), stage: str(m.stage) || "waiting", way: str(m.way) || "swipe up from the bottom",
     music: str(music.name) ? {kind: str(music.kind), name: str(music.name), by: str(music.by), playing: music.playing !== false, began: num(music.began), at: num(music.at), length: num(music.length), cover: str(music.cover)} : null, volume: within(num(m.volume, .35), 0, 1),
     songs: (s => ({hint: str(s.hint), picks: list(s.picks).map(str).filter(Boolean), own: things(s.own).map(p => ({name: str(p.name), title: str(p.title)})).filter(p => p.name)}))(obj(m.songs)),
     reminders: things(m.reminders).map(r => ({id: r.id, kind: str(r.kind) || "reminder", what: str(r.what) || "something", at: num(r.at), made: num(r.made), repeat: str(r.repeat), again: str(r.again), label: str(r.label)})).sort((a, b) => a.at - b.at),
@@ -393,10 +391,9 @@ function tidy(m) {                                  // any message becomes a com
   };
 }
 const onStage = () => !["off", "waiting"].includes(now.stage);
-const showing = () => onStage() && now.stage !== "here" ? now.stage : "";
 const mode = () => !online ? "offline" : now.ringing.length ? "ringing" : onStage() ? "stage" : ["listening", "speaking", "connecting"].includes(now.robot) ? now.robot : now.robot === "idle" ? "asleep" : "unknown";
 const DOING = {
-  offline: () => "Looking for the laptop...", ringing: () => "Something is ringing!", stage: () => showing() ? `On stage: ${showing()}` : "On stage, waiting for you", listening: () => "Listening", speaking: () => "Talking", connecting: () => "Waking up",
+  offline: () => "Looking for the laptop...", ringing: () => "Something is ringing!", stage: () => "On stage, waiting for you", listening: () => "Listening", speaking: () => "Talking", connecting: () => "Waking up",
   asleep: () => "Asleep. Say \u201cHi, Stack Chan\u201d",
   unknown: () => !now.cable ? "No USB cable, so I can't see what it does" : now.app === "AI.AGENT" ? "Awake somewhere in there" : now.app && now.app !== "LAUNCHER" ? "Busy in another app" : "On its home screen. Open AI AGENT to talk"
 };
@@ -404,11 +401,10 @@ const WEARS = {offline: "sleepy", ringing: "surprised", stage: "happy", listenin
 let worn = "";                                      // the face chosen on the stage page
 function wear() {
   const m = mode();
-  face.talking = m === "speaking"; face.dancing = !!showing();
-  face.set(tickled > Date.now() ? "laughing" : m === "stage" && worn && !showing() ? worn : WEARS[m]);
+  face.talking = m === "speaking";
+  face.set(tickled > Date.now() ? "laughing" : m === "stage" && worn ? worn : WEARS[m]);
   if (still.matches) face.rest();
 }
-setInterval(() => { if (showing()) face.set(["happy", "laughing", "wink", "happy", "love", "silly"][Math.floor(Date.now() / 1700) % 6]); }, 400);
 
 // ---- the line to the laptop
 const KEEP = "robot-key";
@@ -501,7 +497,7 @@ $("quiet").onclick = () => { buzz(30); send({do: "hush"}); };
 let lastSaid = null;                                // the newest bubble: {kind, at, text element}
 const near = () => { const l = $("log"); return l.scrollHeight - l.scrollTop - l.clientHeight < 90; };
 const TOOLS = {hello: "is remembering who is here", remember: "is writing that down", recall: "is looking in its memory", forget: "is forgetting that", message: "is taking a message", remind: "is setting a reminder", reminders: "is checking the reminders", lists: "is looking at the lists", trains: "is checking the trains", weather: "is looking at the weather", news: "is reading the news", look_up: "is looking it up", sports: "is checking the scores",
-  calculate: "is doing the sums", speak_language: "is speaking another language", music: "is looking for the right sound", sound: "is making a noise", voice: "is calling a friend with another voice", beep: "is asking Beep, its big brother", joke: "is picking a joke", fun: "is thinking of something fun", my_feelings: "is looking inside itself", show: "is getting a show ready", house_check: "is checking the house", my_day: "is putting the day together", logbook: "is looking in the logbook", help_now: "is looking up what to do", nearby: "is looking at the map", events: "is finding out what's going on", to_phone: "is sending it to your phone",
+  calculate: "is doing the sums", speak_language: "is speaking another language", music: "is looking for the right sound", sound: "is making a noise", voice: "is calling a friend with another voice", beep: "is asking Beep, its big brother", joke: "is picking a joke", fun: "is thinking of something fun", my_feelings: "is looking inside itself", house_check: "is checking the house", my_day: "is putting the day together", logbook: "is looking in the logbook", help_now: "is looking up what to do", nearby: "is looking at the map", events: "is finding out what's going on", to_phone: "is sending it to your phone",
   take_photo: "is taking a picture", set_head_angles: "is moving its head", get_head_angles: "is feeling where its head is", set_led_color: "is changing its lights", set_volume: "is changing its volume", set_brightness: "is changing its brightness"};
 const doingWhat = t => TOOLS[t.replace(/^.*\./, "").trim()] || "is using one of its powers";
 const hour = at => new Date(at * 1000).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
@@ -548,17 +544,6 @@ const empty = (...ids) => ids.forEach(i => { $(i).value = ""; if ($(i).tagName =
 form("composer", () => { const text = take("words"); if (text && send(how() === "say" ? {do: "say", text, style: voice} : {do: "ask", text})) { buzz(10); empty("words"); } });
 
 // ---- stage
-const GLOW = {hello: "#ffcb57,#ff7ab5", birthday: "#ff7ab5,#ffd24d", "love letter": "#ff3040,#ff9ac8", "new year": "#ffd24d,#fff3cf", "good night": "#4060ff,#a08cff", comedy: "#ffe04d,#ff7a00", magic: "#8a3cff,#00e0c0", stretch: "#00d8a0,#b8ff4d", story: "#ff9a3c,#a06cff", "mood lamp": "#3a6cff,#ff4dc4"};
-function shows() {
-  const run = showing(), all = things(known.shows).map(s => ({id: str(s.id), about: str(s.about)})).filter(s => s.id);
-  if (!changed("shows", [all, run, now.queued, onStage()])) return;
-  $("shows").replaceChildren(...(all.length ? all.map(s => {
-    const [a, b] = (GLOW[s.id] || "#9d90e6,#ff7ab5").split(","), on = run === s.id, waits = now.queued.includes(s.id);
-    return make("div", {class: "card item" + (on ? " on" : "")}, make("div", {class: "lamps", "--a": a, "--b": b}), make("div", {class: "grow"}, make("h3", {}, big(s.id)), make("p", {class: "hint"}, s.about)),
-      on ? button("Stop", () => send({do: "endshow"}), "btn pink", {"aria-label": "Stop " + s.id}) : button(waits ? "Waiting" : onStage() ? "Start" : "Get ready", () => { buzz(15); send({do: "show", name: s.id, person: take("show-person")}); }, "btn" + (waits ? " soft" : ""), {"aria-label": (waits ? "Waiting: " : onStage() ? "Start " : "Get ready: ") + s.id}));
-  }) : [make("p", {class: "none"}, "No shows yet. They are still in rehearsal.")]));
-}
-$("endshow").onclick = () => { buzz(20); send({do: "endshow"}); };
 form("puppet-say", () => { const text = take("puppet-words"); if (text && send({do: "say", text, style: voice})) empty("puppet-words"); });
 // The head: yaw plus is to the left as you look at the robot; pitch 15 is straight ahead, 45 up, 5 down. At most twelve messages a second.
 const HOME = {yaw: 0, pitch: 15}, stick = $("stick");
@@ -613,7 +598,7 @@ let cover = {id: "", picture: ""}, askedAt = 0;
 const asked = busy => { askedAt = busy ? Date.now() : 0; $("wish-go").disabled = !!busy; $("wish-go").textContent = busy ? "..." : "Play"; };
 const tune = what => { buzz(10); if (what && send({do: "music", what})) asked(true); return askedAt; };
 function tunes() {
-  if (!changed("tunes", [now.music, now.songs, known.calm, cover.id])) return;
+  if (!changed("tunes", [now.music, now.songs, known.calm, known.dances, now.dancing, cover.id])) return;
   const m = now.music, song = !!m && m.kind === "song", runs = !!m && m.playing, seen = song && !!m.cover && m.cover === cover.id;
   $("cover").hidden = !seen; if (seen) $("cover").src = cover.picture;
   $("bars").hidden = !runs || seen; $("stop-music").hidden = !m || song; $("song").hidden = !song;
@@ -624,6 +609,8 @@ function tunes() {
   $("own").replaceChildren(...now.songs.own.map(p => make("div", {class: "card item"}, make("div", {class: "grow"}, make("h3", {}, big(p.name)), p.title.toLowerCase() === p.name.toLowerCase() ? null : make("p", {class: "hint"}, p.title)),
     button("Play", () => tune(p.name)), cross("Forget the playlist " + p.name, () => { buzz(10); send({do: "playlist", drop: p.name}); }))));
   $("calm").replaceChildren(...list(known.calm).map(str).filter(Boolean).map(w => button(big(w), () => { buzz(10); send({do: "music", what: w}); }, "chip", {"aria-pressed": String(!!m && !song && m.name === w)})));
+  $("dance-part").hidden = !list(known.dances).length || !!now.songs.hint;
+  $("dances").replaceChildren(...list(known.dances).map(d => button(now.dancing === d.id ? "Stop dancing" : str(d.name), () => { buzz(10); send(now.dancing === d.id ? {do: "dance", act: "stop"} : {do: "dance", name: d.id}); }, "chip", {"aria-pressed": String(now.dancing === d.id)})));
   songTime();
 }
 function songTime() {
@@ -761,7 +748,7 @@ function lists() {
   $("lists").replaceChildren(...(some.length ? some.map(([n, items]) => make("div", {class: "card"}, make("h3", {}, big(n)), items.map(i => make("div", {class: "item"}, make("p", {class: "grow"}, i), cross(`Take ${i} off the ${n} list`, () => send({do: "list", name: n, remove: i})))))) : [make("p", {class: "none"}, "All lists are empty.")]));
 }
 form("list-add", () => { const add = take("l-item"); if (add && send({do: "list", name: take("l-name") || "shopping", add})) { empty("l-item"); $("l-item").focus(); } });
-let sure = 0;                                       // restarting ends a talk or a show, so it takes two taps
+let sure = 0;                                       // restarting ends a talk, so it takes two taps
 $("restart").onclick = () => {
   if (Date.now() < sure) { sure = 0; buzz(30); send({do: "restart"}); $("restart").textContent = "Restart the robot"; return; }
   sure = Date.now() + 4000; $("restart").textContent = "Tap again to restart";
@@ -796,13 +783,12 @@ function welcome() {
 }
 const quietLog = () => $("log").append(make("p", {class: "mark"}, "Nothing was said yet. Say \u201cHi, Stack Chan\u201d near the robot, or type something below."));
 function show() {
-  const m = mode(), run = showing();
+  const m = mode();
   document.body.dataset.mode = m; $("doing").textContent = now.cloud === "refused" && online ? "The robot's cloud refused the key. Look at the laptop." : DOING[m]();
-  wear(); shine(); shows(); tunes(); waiting(); facts(); mail(); lists(); self(); if (online) ringing();
+  wear(); shine(); tunes(); waiting(); facts(); mail(); lists(); self(); if (online) ringing();
   const up = onStage(); if (!up) { worn = ""; if (head.yaw || head.pitch !== HOME.pitch) { head = {...HOME}; sent = "0,15"; place(); } }
-  $("running").hidden = !run; $("running-name").textContent = big(run); $("howto").hidden = up; $("puppet").hidden = !up;
+  $("howto").hidden = up; $("puppet").hidden = !up;
   $("way").textContent = `On the robot, ${now.way}.`;
-  $("queued-line").textContent = now.queued.length ? `Waiting for the stage: ${now.queued.join(", ")}.` : "Then it can move and glow while the laptop makes the voices.";
   if (Date.now() - volumeAt > 2500) $("volume").value = Math.round(now.volume * 100);
   const ask = document.querySelector("[name=how][value=ask]"); ask.disabled = up; if (up && ask.checked) document.querySelector("[name=how][value=say]").checked = true;
   composer();
@@ -810,7 +796,7 @@ function show() {
 const fit = () => { const v = window.visualViewport, high = v ? v.height : innerHeight; $("app").style.setProperty("--high", high + "px"); document.documentElement.classList.toggle("short", high < 560); scrollTo(0, 0); if (document.body.dataset.tab === "talk") $("log").scrollTop = 1e7; };
 (window.visualViewport || window).addEventListener("resize", fit);
 
-keepMoving(face, t => { thumbFace.gaze = [0, 0]; if (mode() === "listening") picture.style.setProperty("--lean", (Math.sin(t / 900) * 3).toFixed(2)); else if (face.dancing) picture.style.setProperty("--lean", (Math.sin(t / 250) * 6).toFixed(2)); else picture.style.setProperty("--lean", 0); });
+keepMoving(face, t => { thumbFace.gaze = [0, 0]; if (mode() === "listening") picture.style.setProperty("--lean", (Math.sin(t / 900) * 3).toFixed(2)); else picture.style.setProperty("--lean", 0); });
 fit(); go("talk"); place(); quietLog(); findKey(); setOnline(false); connect();
 </script>
 </body>

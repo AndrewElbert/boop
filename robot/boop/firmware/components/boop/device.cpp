@@ -200,9 +200,7 @@ int Device::round()
     if (!still) app_.tick(dt > 0.25f ? 0.25f : dt, epoch);
     lv_indev_read(in_);
     lv_display_refr_timer(nullptr);
-    float yaw, pitch;
-    app_.life.head(yaw, pitch);
-    body_->pose(app_.glow(), yaw, pitch);
+    body_->pose(app_.stance(), app_.dances());
 
     // How much of the time the screen may take. The rest is for whoever listens for "Hi, Stack Chan" on the same half of the chip. In a talk there is
     // more to do for the others: the voice is unpacked, and the echo is taken out of what the microphone hears. And when a page or a pop-up comes or

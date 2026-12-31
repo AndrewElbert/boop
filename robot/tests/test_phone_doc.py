@@ -88,8 +88,9 @@ async def talk(port, key):
         return right()
     await ws.send('{"do": "remind", "what": "tea", "when": "in 1 second", "kind": "timer"}')
     check("a command gets its answer", await until(lambda: notes, 10) and notes[0]["good"] and notes[0]["text"].startswith("Set: tea"), notes)
-    for wish in ('{"do": "say", "text": "Hello"}', '{"do": "music", "what": "jazz"}', '{"do": "show", "name": "magic"}'):
-        await ws.send(wish)                                     # so that the log, the music and the queue are not empty
+    for wish, field in (('{"do": "say", "text": "Hello"}', "talk"), ('{"do": "music", "what": "jazz"}', "music"), ('{"do": "dance", "name": "renegade"}', "dancing")):
+        await ws.send(wish)                                     # so that the log, the music and the dance are not empty. One after the other: music that comes late would end the dance
+        await until(lambda: state.get(field), 20)
     check("the sample data fills every field", await until(lambda: all(state.get(k) for k in first if k != "type"), 20), [k for k in first if not state.get(k)])
     again = await hello(key)
     welcome = json.loads(await again.recv())

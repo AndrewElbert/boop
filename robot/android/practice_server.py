@@ -2,7 +2,7 @@
 
     ~/homelab/robot/.venv/bin/python ~/homelab/robot/android/practice_server.py          an ordinary day, everything filled in
     ... practice_server.py empty          a brand-new robot: no home town, no USB cable, no Spotify, nothing saved
-    ... practice_server.py stage          the robot stands on its stage: the head, the faces, the lights and the shows work
+    ... practice_server.py stage          the robot stands on its stage: the head, the faces and the lights work
     ... practice_server.py --port 9000    another port than 8097
 
 The answers come from the real class Remote (remote.py), so what works here works at home. Everything behind it is made up. It makes no
@@ -201,6 +201,7 @@ async def main(kind, port):
     director = Director(p.store, p.room, OnStage())
     page, jobs = remote.Remote(p.store, p.room, p.clock, p.soul, p, Link(), director), [p.clock.run(stop)]
     page.tries = trials.Trials(health.Health(p.store.folder))
+    p.dancer.screens = lambda: ["his own"]                   # he can dance, although nobody sees it
     if kind != "empty":
         book(page.tries)
         p.spotify.helper = [sys.executable, "-I", str(ROBOT / "tests" / "pretend_spotify.py"), os.devnull, "open"]
@@ -208,7 +209,6 @@ async def main(kind, port):
         await fill(p)
         cable(p, "DANCE" if kind == "stage" else "AI.AGENT")
     if kind == "stage":
-        director.greeted = time.monotonic()                     # without its long hello
         jobs.append(director.run(stop))
     for name in (signal.SIGINT, signal.SIGTERM):
         asyncio.get_running_loop().add_signal_handler(name, stop.set)

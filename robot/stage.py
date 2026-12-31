@@ -46,7 +46,7 @@ BIGGEST = 2000                                        # bytes; the robot's own l
 # spaces at the end makes it big enough for good, so a later one can never pull it away while the robot is reading.
 WIDE = 360
 
-HOME_PITCH, SLEEP_PITCH = 15, 6                       # a desk robot looks up at people a little; asleep, its head hangs
+HOME_PITCH = 15                                       # a desk robot looks up at people a little
 
 COLOURS = {                                           # picked for LEDs, where green looks brighter than on a screen
     "off": "#000000", "black": "#000000", "red": "#ff0000", "orange": "#ff4000", "gold": "#ff7800", "yellow": "#ff9a00",
@@ -189,7 +189,7 @@ class Stage:
             "rgb": {"left": "off", "right": "off", "seconds": 0.5},
         }
         self.sent = {channel: {} for channel in CHANNELS}
-        self.mood, self.busy = "neutral", 0                    # busy: how many shows or voices are using the robot now
+        self.mood, self.busy = "neutral", 0                    # busy: how many voices are using the robot now
         self.gone, self.closed = asyncio.Event(), False
         self._wake = {channel: asyncio.Event() for channel in CHANNELS}
         self._writing, self._pumps = set(), {}
@@ -260,10 +260,10 @@ class Stage:
         wish["seconds"] = seconds if _number(seconds) else 0.3
         self._changed("rgb")
 
-    async def home(self, asleep=False):
+    async def home(self):
         """Calm down: straight ahead, mouth closed, lights off. Sent in full, in case an earlier message got lost."""
-        await self.feel("asleep" if asleep else "neutral")
-        await self.head(0, SLEEP_PITCH if asleep else HOME_PITCH, 180)
+        await self.feel("neutral")
+        await self.head(0, HOME_PITCH, 180)
         await self.lights("off", seconds=0.6)
         self.sent = {channel: {} for channel in CHANNELS}
         await self.flush(0.6)
@@ -437,7 +437,7 @@ def explain(problem):
     if reason.startswith("DENIED"):
         return "denied", "macOS does not let this program use Bluetooth. Allow it in System Settings, Privacy & Security, Bluetooth. If that is not enough, start this program again.", 60
     if reason == "POWERED_OFF":
-        return "off", "Bluetooth is off on this Mac. The robot's shows need it.", 20
+        return "off", "Bluetooth is off on this Mac. The live controls for the robot need it.", 20
     if isinstance(problem, asyncio.TimeoutError):
         return "waiting", "Bluetooth did not answer yet. If the Mac shows a question about Bluetooth, click Allow.", 5
     return "trouble", "Bluetooth trouble, trying again: %s" % (str(problem) or type(problem).__name__)[:120], 10
@@ -496,7 +496,7 @@ async def _visit(stage, on_stage, stop):
     try:
         await asyncio.wait([work, *ends], return_when=asyncio.FIRST_COMPLETED)
         if work.done() and not work.cancelled() and work.exception():
-            log.error("The show code failed: %r", work.exception(), exc_info=work.exception())
+            log.error("The code for the stage failed: %r", work.exception(), exc_info=work.exception())
         if stage.alive and not stop.is_set():                  # finished early: keep the robot until it leaves
             await asyncio.wait(ends, return_when=asyncio.FIRST_COMPLETED)
         if not work.done():

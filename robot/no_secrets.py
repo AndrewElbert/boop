@@ -43,10 +43,11 @@ def look(root, everything=False):
         if not path.is_file():
             continue                                        # it was deleted
         text = path.read_text("utf-8", "ignore")
+        readable = "\n".join(re.findall(r"[ -~]{16,}", text)) if "\0" in text else text          # in a picture: its squeezed data looks like anything, but who made it may stand there in letters
         line = lambda at: text[:at].count("\n") + 1
         bad += ["%s line %d: something from %s" % (name, line(text.index(w)), where) for where, w in secrets if w in text]
         for pattern, what in LOOKS_PRIVATE:
-            found = ["%s line %d: %s" % (name, line(m.start()), what) for m in re.finditer(pattern, text) if "example" not in m.group(0) and "noreply" not in m.group(0)]
+            found = ["%s line %d: %s" % (name, line(m.start()), what) for m in re.finditer(pattern, readable) if "example" not in m.group(0) and "noreply" not in m.group(0)]
             (notes if name == DIARY else bad).extend(found)
         if name.endswith((".py", ".md")):
             notes += ["%s line %d names one of your own stops" % (name, line(text.index(s))) for s in stops if s in text]

@@ -23,11 +23,11 @@
 html, body { height: 100%; overflow: hidden; background: var(--bg); color: var(--ink); } body { font-size: calc(2.4 * var(--u)); line-height: 1.25; user-select: none; -webkit-user-select: none; } body.quiet { cursor: none; }
 #all { position: fixed; inset: 0; transition: transform 4s; background: radial-gradient(70% 62% at 50% 40%, color-mix(in srgb, var(--accent) 17%, transparent), transparent 75%); }
 #dim { position: fixed; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity 2s; } .night[data-scene=idle] #dim { opacity: .66; } .night[data-scene=words] #dim { opacity: .22; }
-.scene { position: absolute; opacity: 0; visibility: hidden; transition: opacity .5s, visibility .5s; } [data-scene=idle] .idle, [data-scene=words] .words, [data-scene=alarm] .alarm, [data-scene=show] .show, [data-scene=help] .help, body:not([data-scene=idle]):not([data-scene=help]) .small { opacity: 1; visibility: visible; }
+.scene { position: absolute; opacity: 0; visibility: hidden; transition: opacity .5s, visibility .5s; } [data-scene=idle] .idle, [data-scene=words] .words, [data-scene=alarm] .alarm, [data-scene=help] .help, body:not([data-scene=idle]):not([data-scene=help]) .small { opacity: 1; visibility: visible; }
 b, h1 { font-weight: 700; }
 
 #face { position: absolute; left: 50%; top: 33%; width: calc(66 * var(--u)); transform: translate(-50%, -50%); transition: width .8s cubic-bezier(.3, 1.2, .4, 1), top .8s cubic-bezier(.3, 1.2, .4, 1); color: #fff; } #face svg { display: block; width: 100%; overflow: visible; }
-[data-scene=words] #face { width: calc(31 * var(--u)); top: 19%; } [data-scene=alarm] #face { width: calc(44 * var(--u)); top: 28%; } [data-scene=show] #face { width: calc(58 * var(--u)); top: 36%; } [data-scene=help] #face { width: calc(44 * var(--u)); top: 34%; }
+[data-scene=words] #face { width: calc(31 * var(--u)); top: 19%; } [data-scene=alarm] #face { width: calc(44 * var(--u)); top: 28%; } [data-scene=help] #face { width: calc(44 * var(--u)); top: 34%; }
 .board[data-scene=idle] #face { width: calc(50 * var(--u)); top: 28%; } [data-mode=offline] #face { opacity: .4; } [data-mode=asleep][data-scene=idle] #face, [data-mode=unknown][data-scene=idle] #face { opacity: .85; }
 .z { fill: none; stroke: var(--violet); stroke-width: 5; stroke-linejoin: round; stroke-linecap: round; opacity: 0; } .dozing .z { animation: float 5s linear infinite; } .dozing .z:nth-of-type(2) { animation-delay: -1.7s; } .dozing .z:nth-of-type(3) { animation-delay: -3.4s; } @keyframes float { 0% { translate: 0 0; opacity: 0; } 20% { opacity: .9; } 100% { translate: 26px -62px; opacity: 0; } }
 
@@ -51,9 +51,9 @@ b, h1 { font-weight: 700; }
 #heard { color: var(--green); font-size: calc(4 * var(--u)); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; flex: none; } #said { font-size: calc(var(--size, 7) * var(--u)); line-height: 1.16; font-weight: 700; text-wrap: balance; } #said.mac { color: #c9c0ff; } #said .old { color: #8b84a6; } #who { color: var(--violet); font-size: calc(3.2 * var(--u)); font-weight: 600; margin-bottom: calc(-1 * var(--u)); } #power { color: var(--amber); font-size: calc(4.4 * var(--u)); font-weight: 600; } #power::after { content: "..."; display: inline-block; width: 1.2em; text-align: left; white-space: nowrap; animation: dots 1.6s steps(4, jump-none) infinite; } @keyframes dots { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
 .fresh { animation: fresh .35s ease-out; } @keyframes fresh { from { opacity: 0; transform: translateY(calc(1.5 * var(--u))); } }
 
-/* it rings, and a show */
-#rays { position: absolute; left: 50%; top: 28%; width: 240vmax; height: 240vmax; margin: -120vmax; background: repeating-conic-gradient(#ffcb5726 0 9deg, transparent 9deg 18deg); opacity: 0; visibility: hidden; transition: opacity .5s; } [data-scene=alarm] #rays, [data-scene=show] #rays { opacity: 1; visibility: visible; animation: turn 60s linear infinite; } [data-scene=show] #rays { top: 36%; background: repeating-conic-gradient(color-mix(in srgb, var(--a) 20%, transparent) 0 9deg, transparent 9deg 18deg, color-mix(in srgb, var(--b) 20%, transparent) 18deg 27deg, transparent 27deg 36deg); } @keyframes turn { to { transform: rotate(360deg); } }
-.poster { left: calc(6 * var(--u)); right: calc(6 * var(--u)); top: 52%; bottom: calc(4 * var(--u)); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(1.6 * var(--u)); text-align: center; overflow-wrap: anywhere; } .poster p { text-wrap: balance; font-size: calc(3.4 * var(--u)); color: var(--dim); font-weight: 600; } .poster h1 { font-size: calc(var(--size, 9) * var(--u)); line-height: 1.05; text-wrap: balance; } .alarm.poster > p { color: var(--amber); } .show.poster { top: 64%; } .help.poster { top: 60%; justify-content: flex-start; } .help h1 { --size: 6.4; } .show.poster p { color: var(--b); }
+/* it rings */
+#rays { position: absolute; left: 50%; top: 28%; width: 240vmax; height: 240vmax; margin: -120vmax; background: repeating-conic-gradient(#ffcb5726 0 9deg, transparent 9deg 18deg); opacity: 0; visibility: hidden; transition: opacity .5s; } [data-scene=alarm] #rays { opacity: 1; visibility: visible; animation: turn 60s linear infinite; } @keyframes turn { to { transform: rotate(360deg); } }
+.poster { left: calc(6 * var(--u)); right: calc(6 * var(--u)); top: 52%; bottom: calc(4 * var(--u)); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(1.6 * var(--u)); text-align: center; overflow-wrap: anywhere; } .poster p { text-wrap: balance; font-size: calc(3.4 * var(--u)); color: var(--dim); font-weight: 600; } .poster h1 { font-size: calc(var(--size, 9) * var(--u)); line-height: 1.05; text-wrap: balance; } .alarm.poster > p { color: var(--amber); } .help.poster { top: 60%; justify-content: flex-start; } .help h1 { --size: 6.4; }
 .press { display: flex; gap: calc(2 * var(--u)); margin-top: calc(1.4 * var(--u)); } .press button { font: inherit; font-size: calc(3 * var(--u)); font-weight: 700; min-height: max(48px, calc(6.4 * var(--u))); padding: 0 calc(4 * var(--u)); white-space: nowrap; border: 0; border-radius: calc(3.2 * var(--u)); background: var(--amber); color: var(--bg); cursor: pointer; } .press button + button { background: #35304b; color: var(--ink); } .press small { font-size: .6em; font-weight: 600; opacity: .75; margin-left: .5em; } button:focus-visible { outline: 4px solid var(--ink); outline-offset: 3px; } body:not([data-scene=alarm]) .press { display: none; }
 #foot { position: absolute; left: 0; right: 0; bottom: calc(1.2 * var(--u)); text-align: center; color: var(--dim); font-size: max(15px, calc(1.9 * var(--u))); transition: opacity .6s; pointer-events: none; } .quiet #foot:not(.keep) { opacity: 0; }
 @media (max-aspect-ratio: 1/1) { #face { width: calc(58 * var(--u)); top: 30%; } #low { left: calc(4 * var(--u)); right: calc(4 * var(--u)); } #floor { display: grid; grid-template-columns: 1fr auto; } #timers, #trains { grid-row: 1; grid-column: 1 / -1; margin-bottom: calc(3 * var(--u)); } #timers { --w: 14 !important; } #trains { grid-template-columns: 1fr 1fr; justify-content: stretch; } #warn { white-space: normal; text-wrap: balance; } #timers:empty { display: none; } #date { white-space: normal; } .press small { display: none; } #subs { top: 38%; } .picks #trains li div { display: block; } .picks[data-scene=idle] #face { width: calc(42 * var(--u)); top: 22%; } }
@@ -79,7 +79,6 @@ b, h1 { font-weight: 700; }
   <div id="mini" class="scene small"><span id="mini-clock"></span><span id="mini-timers"></span></div>
   <section id="subs" class="scene words" aria-live="polite"><p id="heard"></p><p id="who"></p><p id="said"></p><p id="power"></p></section>
   <section class="scene alarm poster" role="alert"><p id="ring-kind"></p><h1 id="ring-what"></h1><div class="press"><button type="button" id="stop">Stop<small>space bar</small></button><button type="button" id="more">5 more minutes<small>S</small></button></div></section>
-  <section class="scene show poster"><p>Now on stage</p><h1 id="show-name"></h1></section>
   <section class="scene help poster"><h1 id="help-title"></h1><p id="help-text"></p></section>
   <p id="foot"></p>
 </div>
@@ -204,7 +203,7 @@ const clock = () => Date.now() / 1000 + offset, hourNow = () => new Date(clock()
 function tidy(m) {
   const music = obj(m.music), soul = obj(m.soul), w = obj(m.weather);
   return {
-    robot: str(m.robot) || "unknown", cable: m.cable !== false, stage: str(m.stage) || "waiting", way: str(m.way) || "swipe up from the bottom", queued: list(m.queued).map(str).filter(Boolean), music: str(music.name) && music.playing !== false ? {name: str(music.name), by: str(music.by)} : null,
+    robot: str(m.robot) || "unknown", cable: m.cable !== false, stage: str(m.stage) || "waiting", music: str(music.name) && music.playing !== false ? {name: str(music.name), by: str(music.by)} : null,
     reminders: things(m.reminders).map(r => ({kind: str(r.kind) || "reminder", what: str(r.what) || "something", at: num(r.at), made: num(r.made)})).sort((a, b) => a.at - b.at), ringing: things(m.ringing).map(r => ({kind: str(r.kind), what: str(r.what) || "something"})),
     trains: things(m.trains).map(r => ({color: str(r.color), to: str(r.to), stops: things(r.stops).map(s => ({name: str(s.name), walk: num(s.walk), at: list(s.at).filter(Number.isFinite)}))})), chores: list(m.chores).map(str).filter(Boolean),
     picks: (e => ({asked: num(e.asked), rows: things(e.rows).filter(r => r.told).map(r => ({title: str(r.title), at: num(r.at), place: str(r.place), price: str(r.price), kind: str(r.kind)})).slice(0, 5)}))(obj(m.events)),
@@ -212,10 +211,9 @@ function tidy(m) {
     alerts: things(m.alerts).map(a => ({title: str(a.title), text: str(a.text), bad: !!a.bad})).filter(a => a.text), lists: obj(m.lists), mail: things(m.mail).filter(x => !x.delivered).map(x => str(x.to)).filter(Boolean), soul: {mood: str(soul.mood), level: num(soul.level), title: str(soul.title)}, weather: Number.isFinite(w.now) ? {now: w.now, text: str(w.text), place: str(w.place), high: Number.isFinite(w.high) && Number.isFinite(w.low) ? Math.round(w.high) : null, low: Math.round(num(w.low)), rain: num(w.rain)} : null
   };
 }
-const running = () => ["off", "waiting", "here"].includes(now.stage) ? "" : now.stage;
 const awake = () => ["listening", "speaking", "connecting"].includes(now.robot);
-const mode = () => trouble || !online ? "offline" : now.ringing.length ? "ringing" : running() || now.stage === "here" ? "stage" : awake() ? now.robot : now.robot === "idle" ? "asleep" : "unknown";
-const scene = () => trouble ? "help" : !online ? "idle" : now.ringing.length ? "alarm" : awake() || Date.now() - words.at < 9000 ? "words" : running() ? "show" : "idle";
+const mode = () => trouble || !online ? "offline" : now.ringing.length ? "ringing" : now.stage === "here" ? "stage" : awake() ? now.robot : now.robot === "idle" ? "asleep" : "unknown";
+const scene = () => trouble ? "help" : !online ? "idle" : now.ringing.length ? "alarm" : awake() || Date.now() - words.at < 9000 ? "words" : "idle";
 
 // ---- the line to the laptop's robot program
 const KEEP = "robot-key", foot = $("foot");
@@ -255,7 +253,7 @@ addEventListener("hashchange", () => { findKey(); restart(); });
 const HEAR = {
   welcome(m) { name = str(m.name) || "the robot"; document.title = `${big(name)}, big screen`; },
   state(m) {
-    const late = num(m.now) - Date.now() / 1000, hint = () => [now.stage, now.queued, now.robot === "unknown", now.cable].join("|"), hints = hint(), was = now.robot;
+    const late = num(m.now) - Date.now() / 1000, hint = () => [now.stage, now.robot === "unknown", now.cable].join("|"), hints = hint(), was = now.robot;
     if (num(m.now)) offset = Math.abs(late - offset) > 1 ? late : Math.max(offset - .002, late);      // the laptop's clock counts, not this screen's
     now = tidy(m);
     if (hints !== hint()) setTimeout(whisper);
@@ -271,7 +269,7 @@ const HEAR = {
   note(m) { if (str(m.text)) words = {heard: "", said: [str(m.text).slice(0, 200)], mac: false, power: "", at: Date.now() - 4500}; }
 };
 const TOOLS = {hello: "remembering who is here", remember: "writing that down", recall: "looking in its memory", forget: "forgetting that", message: "taking a message", remind: "setting a reminder", reminders: "checking the reminders", lists: "looking at the lists", trains: "checking the trains", weather: "looking at the weather", news: "reading the news", look_up: "looking it up", sports: "checking the scores", calculate: "doing the sums", speak_language: "speaking another language", music: "looking for the right sound",
-  sound: "making a noise", voice: "calling a friend with another voice", beep: "asking Beep, the big brother", joke: "picking a joke", fun: "thinking of something fun", my_feelings: "looking inside itself", show: "getting a show ready", house_check: "checking the house", my_day: "putting the day together", logbook: "looking in the logbook", help_now: "looking up what to do", nearby: "looking at the map", events: "finding out what's going on", to_phone: "sending it to the phone", take_photo: "taking a picture", set_head_angles: "moving its head", set_led_color: "changing its lights", set_volume: "changing its volume"};
+  sound: "making a noise", voice: "calling a friend with another voice", beep: "asking Beep, the big brother", joke: "picking a joke", fun: "thinking of something fun", my_feelings: "looking inside itself", house_check: "checking the house", my_day: "putting the day together", logbook: "looking in the logbook", help_now: "looking up what to do", nearby: "looking at the map", events: "finding out what's going on", to_phone: "sending it to the phone", take_photo: "taking a picture", set_head_angles: "moving its head", set_led_color: "changing its lights", set_volume: "changing its volume"};
 const doingWhat = t => TOOLS[t.replace(/^.*\./, "").trim()] || "using one of its powers";
 
 // ---- drawing
@@ -338,7 +336,7 @@ function whispers() {
 }
 let turn = 0;
 function whisper() {
-  const all = !online ? ["Looking for the robot's brain on this laptop"] : now.stage === "here" ? ["I'm on stage! Pick a show on the phone"] : now.queued.length ? [`${big(now.queued[0])} is ready: open DANCE on the robot`, `The way there: ${now.way}`]
+  const all = !online ? ["Looking for the robot's brain on this laptop"] : now.stage === "here" ? ["I'm on stage! Move me with the phone"]
     : now.robot === "unknown" && now.cable ? ["Open AI AGENT on the robot to talk with me"] : whispers(), text = all[turn++ % all.length], e = $("whisper");
   const put = () => { e.textContent = text; e.classList.toggle("long", text.length > 60); e.classList.remove("away"); };          // one line only: two would run into the mouth
   if (e.textContent === text) return;
@@ -346,16 +344,14 @@ function whisper() {
   e.classList.add("away"); setTimeout(put, 500);
 }
 setInterval(whisper, 14000);
-const GLOW = {hello: "#ffcb57,#ff7ab5", birthday: "#ff7ab5,#ffd24d", "love letter": "#ff3040,#ff9ac8", "new year": "#ffd24d,#fff3cf", "good night": "#4060ff,#a08cff", comedy: "#ffe04d,#ff7a00", magic: "#8a3cff,#00e0c0", stretch: "#00d8a0,#b8ff4d", story: "#ff9a3c,#a06cff", "mood lamp": "#3a6cff,#ff4dc4"};
 function show() {
-  const m = mode(), s = scene(), run = running(), old = page.dataset.scene;
+  const m = mode(), s = scene(), old = page.dataset.scene;
   page.dataset.mode = m; page.dataset.scene = s; page.classList.toggle("music", !!now.music && online);
   if (s === "words") subtitles();
   if (s === "alarm" && changed("ring", now.ringing)) {
     $("ring-kind").textContent = {timer: "Time's up!", alarm: hourNow() < 11 ? "Good morning!" : "Ding ding!", reminder: "Here is your reminder", news: "I noticed something"}[now.ringing[0].kind] || "Ding ding!";
     $("ring-what").textContent = now.ringing.slice(0, 3).map(r => r.what === "timer" ? "Your timer is done" : big(r.what)).join(" + "); fit($("ring-what").parentNode, $("ring-what"), 9.5, 3);
   } else if (s !== "alarm") drawn.ring = "";
-  if (run && changed("show", run)) { $("show-name").textContent = big(run); const [a, b] = (GLOW[run] || "#ff7ab5,#9d90e6").split(","); page.style.setProperty("--a", a); page.style.setProperty("--b", b); fit($("show-name").parentNode, $("show-name"), 13, 4); }
   if (trouble) { $("help-title").textContent = trouble === "wrong" ? "This is not the right key" : "Which robot is yours?"; $("help-text").textContent = trouble === "wrong" ? "Close this page, then start the big screen on the laptop again." : "This screen has no key yet. Start the big screen from the laptop."; }
   $("tune").replaceChildren(...(now.music ? [make("b", {}, big(now.music.name)), ...(now.music.by ? [make("span", {}, now.music.by)] : [])] : []));
   if (old !== s && s === "idle") { turn = 0; whisper(); }
@@ -363,8 +359,8 @@ function show() {
 }
 function wear() {
   const s = page.dataset.scene, m = page.dataset.mode, t = Date.now(), beat = Math.floor(t / 1800) % 6;
-  face.talking = m === "speaking" && s === "words"; face.dancing = s === "show" || s === "alarm" || (s === "idle" && !!now.music && online);
-  const look = s === "help" ? "sad" : s === "alarm" ? (beat % 2 ? "surprised" : "laughing") : s === "show" ? ["happy", "laughing", "wink", "love", "happy", "silly"][beat]
+  face.talking = m === "speaking" && s === "words"; face.dancing = s === "alarm" || (s === "idle" && !!now.music && online);
+  const look = s === "help" ? "sad" : s === "alarm" ? (beat % 2 ? "surprised" : "laughing")
     : s === "words" ? {listening: "attentive", connecting: "thinking"}[m] || (words.power ? "thinking" : "neutral") : m === "stage" || (now.music && online) ? "happy" : m === "offline" ? "sleepy" : peek > t ? (peek - t > 2600 ? "peeking" : "calm") : "asleep";
   face.set(look); $("face").classList.toggle("dozing", look === "asleep");
 }
@@ -411,7 +407,7 @@ addEventListener("keydown", e => {
 let lock = null;
 async function stayAwake() { try { if (navigator.wakeLock && !document.hidden && (!lock || lock.released)) lock = await navigator.wakeLock.request("screen"); } catch (e) { /* the laptop's own energy settings decide then */ } }
 document.addEventListener("visibilitychange", () => { stayAwake(); if (!document.hidden && !socket && !trouble) restart(); }); stayAwake(); addEventListener("click", stayAwake);
-addEventListener("resize", () => { drawn.subs = drawn.ring = drawn.show = ""; show(); });
+addEventListener("resize", () => { drawn.subs = drawn.ring = ""; show(); });
 
 keepMoving(face, paintBars);
 findKey(); second(); show(); whisper(); connect();

@@ -1,9 +1,8 @@
 """test_stage.py - checks stage.py and shows.py without a robot, without Bluetooth and without a sound.
 
-  .venv/bin/python tests/test_stage.py          every check, with quick stand-ins for voices and music
-  .venv/bin/python tests/test_stage.py real     the shows once more, with the real voices and sounds
+  .venv/bin/python tests/test_stage.py
 
-A clock that jumps over every pause plays an hour of shows in seconds. One line per check; exit code 1 if one fails.
+A clock that jumps over every pause plays minutes in a moment. One line per check; exit code 1 if one fails.
 """
 import asyncio
 import hashlib
@@ -90,7 +89,7 @@ logging.getLogger("robot").addHandler(LOG)
 logging.getLogger("robot").setLevel(logging.INFO)
 logging.getLogger("robot").propagate = False
 
-# ---------------------------------------------------------------- stand-ins for voices and music, and a list of what was played
+# ---------------------------------------------------------------- a stand-in for voices, and a list of what was played
 PLAYED, real_start, real_render = [], audio.start, audio.render
 
 
@@ -119,16 +118,7 @@ def quick_render(text, style="beep"):
     return noise("say " + hashlib.md5((style + text).encode()).hexdigest(), 0.3 + 0.062 * len(text), talk=True)
 
 
-def stand_ins():
-    """Quick sounds under the real names, so a name that does not exist is still found out."""
-    import synth as real
-    synth = types.ModuleType("synth")
-    synth.effect = lambda name: noise("effect " + name, 1.5) if name in real.EFFECTS else 1 / 0
-    synth.ambient = lambda name: noise("ambient " + name, 20.0) if name in real.AMBIENT else 1 / 0
-    sys.modules.update(synth=synth)
-
-
-# ---------------------------------------------------------------- what a recorded show may look like
+# ---------------------------------------------------------------- what the robot may get
 def problems(log):
     """Everything in these messages that the robot must never get."""
     bad, last, flips = [], {}, {}
@@ -177,63 +167,12 @@ def final(log):
     return state
 
 
-def calm(log, asleep=False):
+def calm(log):
     s = final(log)
-    return (s["yawServo"]["angle"] == 0 and s["pitchServo"]["angle"] == (60 if asleep else 150) and s["mouth"]["weight"] == 0 and s["leftRgbColor"] == s["rightRgbColor"] == "#000000"
-            and (s["leftEye"]["weight"] < 10) == asleep)
+    return s["yawServo"]["angle"] == 0 and s["pitchServo"]["angle"] == 150 and s["mouth"]["weight"] == 0 and s["leftRgbColor"] == s["rightRgbColor"] == "#000000" and s["leftEye"]["weight"] >= 10
 
 
-async def one_show(name, who="", stop_after=None, **stage_options):
-    PLAYED.clear()
-    LOG.lines.clear()
-    stage, stop, loop = st.FakeStage(**stage_options), asyncio.Event(), asyncio.get_running_loop()
-    begin = loop.time()
-    if stop_after:
-        loop.call_later(stop_after, stop.set)
-    result = await shows.perform(stage, name, who, stop)
-    seconds, log = loop.time() - begin, list(stage.log)
-    await stage.close()
-    stage.log = log                                     # how the show itself left the robot
-    return stage, result, seconds, begin
-
-
-# ---------------------------------------------------------------- 1. every show stays inside the limits
-def test_shows(label):
-    slow_ones = {"mood lamp": (560, 660)}
-    for name in shows.SHOWS:
-        before = time.time()
-        stage, result, seconds, _ = fast(one_show(name, "Grandma" if name == "birthday" else ""))
-        bad = problems(stage.log)
-        heads = sum(c == "motion" for _, c, _ in stage.log)
-        low, high = slow_ones.get(name, (18, 100))
-        ok = result == "finished" and not bad and not LOG.lines and calm(stage.log, asleep=name == "good night") and low <= seconds <= high and not audio.PLAYING
-        check("%s: %s" % (label, name), ok, "%.0f s long, %d messages, %d head moves, tested in %.1f s%s" % (
-            seconds, len(stage.log), heads, time.time() - before, "; %s %s %s" % (result, bad[:3], LOG.lines[:3]) if not ok else ""))
-
-
-async def test_midnight():
-    keep, shows.midnight_in = shows.midnight_in, lambda: 400.0
-    voices, audio.render = audio.render, lambda text, style: noise("number " + text, 1.4, talk=True) if len(text) < 7 else quick_render(text, style)
-    try:
-        stage, _, _, began = await one_show("new year")
-    finally:
-        shows.midnight_in, audio.render = keep, voices
-    numbers = [t - began for t, name, _, _ in PLAYED if name.startswith("number")]
-    exact = max(abs(t - (390 + i - shows.SYNC)) for i, t in enumerate(numbers))
-    check("new year: ten numbers, one each second, even with slow voices", len(numbers) == 10 and exact < 0.1, "%d numbers, at most %.0f ms off" % (len(numbers), exact * 1000))
-    boom = next(t for t, name, _, _ in PLAYED if "fireworks" in name) - began
-    check("new year: fireworks at the real midnight", abs(boom - 400) < 0.3 and not problems(stage.log), "%.2f s off" % (boom - 400))
-    check("midnight_in() is None far from midnight", keep() is None or keep() < 600)
-
-
-def test_names():
-    meant = {"Hello!": "hello", "dance": "hello", "love letter": "love letter", "love": "love letter", "new years": "new year", "midnight": "new year", "jokes": "comedy",
-             "mood lights": "mood lamp", "workout": "stretch", "bedtime": "good night", "birthday": "birthday", "xyzzy": None}
-    wrong = {word: shows.show_name(word) for word, name in meant.items() if shows.show_name(word) != name}
-    check("shows are found by what people call them", not wrong and set(shows.ACTS) == set(shows.SHOWS), "%s" % (wrong or "%d words" % len(meant)))
-
-
-# ---------------------------------------------------------------- 2. messages in pieces, joined exactly as the robot does it
+# ---------------------------------------------------------------- 1. messages in pieces, joined exactly as the robot does it
 class Assembler:
     """BleFragmentAssembler from the robot's hal_ble.cpp, line by line."""
 
@@ -317,7 +256,7 @@ async def test_pieces():
     check("the Wi-Fi setup channel is never used", "e2e5e5e3-" not in code and "rotate" not in re.sub(r'""".*?"""', "", inspect.getsource(st.safe), flags=re.S))
 
 
-# ---------------------------------------------------------------- 3. newest wish wins, nonsense does nothing
+# ---------------------------------------------------------------- 2. newest wish wins, nonsense does nothing
 async def test_pacing():
     loop = asyncio.get_running_loop()
     stage = st.FakeStage(delay=0.3)
@@ -368,48 +307,19 @@ async def test_pacing():
     check("a robot that left takes no more messages", not quick.alive)
 
 
-# ---------------------------------------------------------------- 4. stopping, leaving, slow links
-async def test_stopping():
-    loop, worst = asyncio.get_running_loop(), 0.0
-    foreign = audio.start(noise("someone else", 5000.0))
-    for name in ("hello", "birthday", "story", "mood lamp", "stretch", "good night"):
-        for after in (0.05, random.uniform(3, 15)):
-            stage, result, seconds, _ = await one_show(name, stop_after=after)
-            worst = max(worst, seconds - after)
-            if result != "stopped" or not calm(stage.log) or problems(stage.log) or len(audio.PLAYING) != 1:
-                check("stopping %s after %.1f s" % (name, after), False, "%s, %d sounds left" % (result, len(audio.PLAYING)))
-    check("a stopped show ends calm within half a second", worst < 0.5, "slowest %.2f s" % worst)
-    check("only its own sounds are stopped", foreign in audio.PLAYING and not foreign.stopped)
-    left = list(audio.CACHE.glob("piece-*.wav"))
-    check("no temporary files are left", not left, "%d" % len(left))
-    foreign.stop()
-    stage = st.FakeStage()
-    loop.call_later(6, stage.vanish)
-    begin = loop.time()
-    result = await shows.perform(stage, "stretch")
-    check("when the robot leaves, the sounds stop too", result == "left" and loop.time() - begin < 6.5 and not audio.PLAYING, "%.2f s later" % (loop.time() - begin - 6))
-    stage, result, seconds, _ = await one_show("birthday", delay=0.25)
-    check("a very slow link still gets through a whole show", result == "finished" and calm(stage.log) and not problems(stage.log), "%d messages in %.0f s" % (len(stage.log), seconds))
-    async def broken(act):
-        await act.stage.lights("red")
-        raise RuntimeError("on purpose")
-
-    keep, shows.ACTS["hello"] = shows.ACTS["hello"], broken
-    try:
-        stage, result, _, _ = await one_show("hello")
-    finally:
-        shows.ACTS["hello"] = keep
-    check("a broken show ends calm and says so", result == "failed" and calm(stage.log) and any("failed" in line for line in LOG.lines))
-    synth, no_sound = sys.modules["synth"], lambda name: 1 / 0
-    keep, synth.effect, synth.ambient = (synth.effect, synth.ambient), no_sound, no_sound
-    try:
-        results = [(await one_show(name))[1] for name in ("hello", "birthday", "love letter", "good night", "comedy", "mood lamp")]
-    finally:
-        synth.effect, synth.ambient = keep
-    check("without effects the shows go on", results == ["finished"] * 6)
+# ---------------------------------------------------------------- 3. calming down
+async def test_home():
+    for delay in (0, 0.25):                             # a quick link, and a very slow one
+        stage = st.FakeStage(delay=delay)
+        await stage.feel("silly"), await stage.head(-40, 40, 600), await stage.lights("pink", "cyan"), await stage.mouth(80)
+        await asyncio.sleep(1)
+        await stage.home()
+        await stage.flush(3)
+        check("home() ends calm%s" % (", over a slow link" if delay else ""), calm(stage.log) and not problems(stage.log), "%d messages" % len(stage.log))
+        await stage.close()
 
 
-# ---------------------------------------------------------------- 5. talking, with one real voice line
+# ---------------------------------------------------------------- 4. talking, with one real voice line
 async def test_talking():
     keep, audio.render = audio.render, real_render
     try:
@@ -448,7 +358,7 @@ async def test_talking():
     await stage.close()
 
 
-# ---------------------------------------------------------------- 6. live control and idle life
+# ---------------------------------------------------------------- 5. live control and idle life
 async def test_puppet():
     loop, stage = asyncio.get_running_loop(), st.FakeStage()
     puppet = shows.Puppet(stage)
@@ -486,24 +396,29 @@ async def test_puppet():
     await asyncio.sleep(1)
     busy = not puppet.free
     await say
-    await shows.perform(stage, "hello")
-    check("it pauses for voices and shows", busy and not problems(stage.log))
+    check("it pauses for voices", busy and not problems(stage.log))
+    await stage.home()                                  # everything off, whatever a person chose
     await asyncio.sleep(12)
     s = final(stage.log)
-    check("after a show the chosen light comes back", s["leftRgbColor"] == "#990000" and puppet.base == "angry")
-    await shows.perform(stage, "good night")
-    mark = len(stage.log)
-    await asyncio.sleep(60)
-    slept = len(stage.log) == mark
-    await puppet.set(yaw=5)
-    await asyncio.sleep(10)
-    check("after the good night show it sleeps until somebody wants something", slept and stage.mood != "asleep" and len(stage.log) > mark + 3)
+    check("the chosen light comes back when something else changed it", s["leftRgbColor"] == "#990000" and puppet.base == "angry")
+    woke = []
+    for n in range(12):                                 # whatever he is doing at that moment
+        await puppet.set(feel="happy")
+        await asyncio.sleep(20 + 0.7 * n)
+        await puppet.set(feel="asleep")
+        await stage.flush()
+        mark = len(stage.log)
+        await asyncio.sleep(60)
+        woke += [n] * (len(stage.log) != mark)
+    await puppet.set(feel="happy")
+    await asyncio.sleep(40)
+    check("with the face \"asleep\" he lies still, until somebody gives him another one", not woke and stage.mood != "asleep" and len(stage.log) > mark + 3, woke)
     stage.vanish()
     await asyncio.wait([life], timeout=2)
     check("idle life ends when the robot leaves", life.done() and not life.exception())
 
 
-# ---------------------------------------------------------------- 7. finding the robot, with a pretend Bluetooth
+# ---------------------------------------------------------------- 6. finding the robot, with a pretend Bluetooth
 class Point:
     def __init__(self, uuid):
         self.uuid = uuid
@@ -573,7 +488,7 @@ async def test_watch():
         visits.append(stage)
         await stage.feel("happy")
         if len(visits) == 1:
-            await shows.perform(stage, "mood lamp")
+            await stage.gone.wait()
         # the second visit returns at once: watch() has to keep the robot, not call again and again
 
     LOG.lines.clear()
@@ -588,11 +503,11 @@ async def test_watch():
     check("Bluetooth off and no permission: one clear line each", len(LOG.lines) == 4 and "off" in LOG.lines[1] and "Privacy" in LOG.lines[2], " / ".join(line[:60] for line in LOG.lines[1:3]))
     Air.robot = robot
     await asyncio.sleep(30)
-    first = len(visits) == 1 and visits[0].alive and visits[0].busy == 1
+    first = len(visits) == 1 and visits[0].alive
     Air.robot = None
     Air.clients[-1].gone(None)
     await asyncio.sleep(20)
-    lost = not visits[0].alive and not audio.PLAYING
+    lost = not visits[0].alive
     Air.robot = robot
     await asyncio.sleep(60)
     check("watch() finds the robot, loses it and finds it again", first and lost and len(visits) == 2 and visits[1].alive, "%d visits" % len(visits))
@@ -617,7 +532,7 @@ async def test_watch():
     Air.trouble = None
 
 
-# ---------------------------------------------------------------- 8. Beep Robot.app, with a small script in place of the robot's brain
+# ---------------------------------------------------------------- 7. Beep Robot.app, with a small script in place of the robot's brain
 BRAIN = """
 import os, signal, sys, time
 normal = signal.getsignal(signal.SIGTERM) == signal.getsignal(signal.SIGHUP) == signal.SIG_DFL
@@ -674,28 +589,21 @@ def test_app(stubborn):
 
 def main():
     began = time.time()
-    stubborn = App("stubborn") if App.program.exists() and sys.argv[1:] != ["real"] else None
+    stubborn = App("stubborn") if App.program.exists() else None
     if stubborn:                                        # this one takes 15 seconds, so it runs next to the other checks
         stubborn.process.terminate()
         stubborn.asked = time.time()
-    if sys.argv[1:] == ["real"]:
-        test_shows("real sounds")
+    audio.render = quick_render
+    fast(test_pieces())
+    fast(test_pacing())
+    fast(test_home())
+    fast(test_talking())
+    fast(test_puppet())
+    fast(test_watch())
+    if stubborn:
+        test_app(stubborn)
     else:
-        audio.render = quick_render
-        stand_ins()
-        fast(test_pieces())
-        fast(test_pacing())
-        test_shows("inside the limits")
-        test_names()
-        fast(test_midnight())
-        fast(test_stopping())
-        fast(test_talking())
-        fast(test_puppet())
-        fast(test_watch())
-        if stubborn:
-            test_app(stubborn)
-        else:
-            print("SKIP  Beep Robot.app is not built (app/make_app.sh)")
+        print("SKIP  Beep Robot.app is not built (app/make_app.sh)")
     print("%s in %.0f seconds" % ("%d FAILED: %s" % (len(FAILED), "; ".join(FAILED)) if FAILED else "All checks passed", time.time() - began))
     return 1 if FAILED else 0
 

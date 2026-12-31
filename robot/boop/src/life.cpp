@@ -45,7 +45,7 @@ void Life::mode(Mode m)
     if (m != IDLE) wake(), act_n_ = 0;                                          // a talk is more important than what it was just doing
     if (m == HEARING) face.kick(SIZE_L, 1.2f), face.kick(SIZE_R, 1.2f), feeling_left_ = 0;
     if (mode_ == TALKING && feeling_left_ > 0) feeling_left_ = 4;               // keep the look for a moment after the last word
-    mode_ = m, mode_since_ = 0, voice_ = 0, syllable_ = 0;
+    mode_ = m, mode_since_ = 0, voice_ = 0, syllable_ = 0, still_ = nod_t_ = nod_in_ = 0;
 }
 
 void Life::watch(float x, float y)
@@ -140,12 +140,13 @@ void Life::wake()
     idle_in_ = any(16, 34);
     if (drowsy_ > 9) face.sweep();
     if (drowsy_ > 0 || naps()) drowsy_ = 0, face.kick(SIZE_L, 1.5f), face.kick(SIZE_R, 1.5f);
-    quiet_ = peek_ = 0;
+    quiet_ = peek_ = 0, look_back();
 }
 
 void Life::hears()
 {
     // One sound alone may come from the neighbors: it opens its eyes and looks who is there, and after two minutes it naps again. Somebody who is in the room is heard more than once
+    look_back();
     if (naps()) wake(), gaze_in_ = 0.5f, quiet_ = NAP - 120;
     else quiet_ = fmaxf(0, quiet_ - 60);
 }
@@ -212,6 +213,28 @@ void Life::toss_more(float seconds)                                             
     }
 }
 
+// When it has been quiet for a while he looks around the room: far to one side, up to the ceiling, or down at the desk. The eyes jump there and the head comes after them, and when it is there
+// the eyes are nearly in the middle again, as with people. A sound, a finger or his name ends it. Once a minute, because on such a way the motors in his neck run twice as long as for a glance
+void Life::look_far(float dt)
+{
+    if (mode_ != IDLE || act_n_ || petted_ || finger_ || drowsy_ > 0 || naps() || music_ || feeling_left_ > 0) { far_t_ = 0; return; }
+    if (far_t_ > 0) {
+        if ((far_t_ -= dt) <= 0) gaze_x_ = gaze_y_ = 0, gaze_in_ = any(1.5f, 3);
+        return;
+    }
+    if ((far_in_ -= dt) > 0) return;
+    const int where = pick(5);                                                  // mostly to a side
+    far_x_ = (any(0, 1) < 0.5f ? -1 : 1) * (where < 3 ? any(11, 14) : any(0, 5)), far_y_ = where < 3 ? any(-2, 4) : where == 3 ? any(7, 9) : any(-8.5f, -6.5f);
+    far_t_ = far_long_ = any(4.5f, 7), far_in_ = any(40, 80);
+    if (blink_t_ < 0) blink_t_ = 0, blinks_ = 1;
+}
+
+void Life::look_back()                                                          // somebody is there: he looks to the front
+{
+    if (far_t_ > 0) gaze_x_ = gaze_y_ = 0, gaze_in_ = any(1.5f, 3);
+    far_in_ = any(20, 45), far_t_ = 0;
+}
+
 void Life::step(float dt)
 {
     dt = hold(dt, 0, 0.1f);
@@ -237,6 +260,7 @@ void Life::step(float dt)
 
     // looking: at the finger, at whoever talks, or just around
     const bool shut = w[OPEN_L] < 0.3f && w[OPEN_R] < 0.3f;
+    look_far(dt);
     if ((gaze_in_ -= dt) <= 0) {
         const float reach = mode_ == HEARING ? 0.12f : mode_ == TALKING ? 0.3f : 0.75f;
         const bool home = any(0, 1) < (mode_ == IDLE ? 0.45f : 0.7f);
@@ -251,6 +275,9 @@ void Life::step(float dt)
         const float near = 1 - hold(fabsf(finger_x_) / 40, 0, 1);               // right in front of the nose
         if (finger_y_ > EYE_Y - 30 && finger_y_ < MOUTH_Y + 20) w[CROSS] += near * 0.9f;
         if (shows_ == NEUTRAL) w[SMILE] += 0.25f, w[BLUSH] += 0.15f;
+    } else if (far_t_ > 0) {
+        const float ahead = far_long_ - far_t_ < 1.6f ? 0.065f : 0.025f;         // the head is under way, or there
+        w[LOOK_X] += far_x_ * ahead, w[LOOK_Y] -= far_y_ * ahead * 1.6f;
     } else if (shows_ != THINKING && shows_ != EMBARRASSED) w[LOOK_X] += gaze_x_, w[LOOK_Y] += gaze_y_;
     if (peek_ > 0 && shows_ == RELAXED) w[OPEN_R] = 0.6f, w[TOP_R] = 0.3f, w[BEND_R] = 0;
     if (shows_ == OUCH) w[hurt_] = 0.05f, w[TOP_L + hurt_] = 0;                 // the poked eye stays shut for a moment
@@ -280,7 +307,14 @@ void Life::step(float dt)
             level = syllable_ * (0.55f + 0.45f * sinf(syllable_in_ * 22));
         }
         voice_ = toward(voice_, hold(level, 0, 1), dt, level > voice_ ? 34 : 15);
-        if (voice_ < 0.06f) vowel_ = any(-0.3f, 0.35f);
+        // A small nod when his voice comes back after a pause: so it goes with his sentences. Not with every one, or he looks like a machine, and not with the first one: there his head still comes back from thinking.
+        // Only the head: eyes that go along were half as much again to paint while he speaks
+        nod_in_ -= dt, nod_t_ -= dt;
+        if (voice_ < 0.06f) vowel_ = any(-0.3f, 0.35f), still_ += dt;
+        else {
+            if (still_ > 0.25f && mode_since_ > 1.2f && nod_in_ <= 0 && any(0, 1) < 0.8f) nod_t_ = 0.8f, nod_ = any(3, 4.5f), nod_in_ = any(2.2f, 4);
+            still_ = 0;
+        }
         w[WIDE] *= 1 + vowel_ * voice_;
         if (w[SMILE] > 0.5f) w[SMILE] = 0.5f + (w[SMILE] - 0.5f) * 0.6f;
     } else voice_ = toward(voice_, 0, dt, 15);
@@ -291,7 +325,7 @@ void Life::step(float dt)
     }
 
     // small things when nobody wants anything from it
-    if (mode_ == IDLE && !act_n_ && !petted_ && !finger_ && drowsy_ <= 0 && !naps() && feeling_left_ <= 0 && (idle_in_ -= dt) <= 0) {
+    if (mode_ == IDLE && !act_n_ && !petted_ && !finger_ && drowsy_ <= 0 && !naps() && feeling_left_ <= 0 && far_t_ <= 0 && (idle_in_ -= dt) <= 0) {
         idle_in_ = any(18, 45);
         switch (pick(dark_ ? 1 : 6)) {
             case 0: play({{HAPPY, 1.5f}}); break;
@@ -359,11 +393,34 @@ Ink Life::glow() const
     }
 }
 
-void Life::head(float& yaw, float& pitch) const
+// What a feeling does to the head, on top of where the eyes look: so many degrees to the side and up. In a talk only, because the small faces that he makes when he is alone would keep his neck busy
+static void lean(Feeling f, float& yaw, float& pitch)
+{
+    switch (f) {
+        case THINKING: yaw += 1, pitch += 1.5f; break;                          // with his eyes that makes 7 and 5
+        case SAD: pitch -= 3; break;
+        case CRYING: pitch -= 5; break;                                         // here his eyes do not look down by themselves
+        case ANGRY: pitch -= 4; break;
+        case SLEEPY: case EMBARRASSED: pitch -= 1.5f; break;
+        case HAPPY: case DELICIOUS: case LAUGHING: case FUNNY: case COOL: pitch += 4; break;
+        case SURPRISED: case SHOCKED: pitch += 5; break;
+        case PROUD: case CONFIDENT: pitch += 2.5f; break;
+        case LOVING: case KISSY: yaw += 5, pitch += 3; break;
+        case CONFUSED: yaw -= 7, pitch += 2; break;
+        case WINKING: yaw += 5; break;
+        default: break;
+    }
+}
+
+void Life::head(float& yaw, float& pitch) const                                 // from where the face wants to be: on its way there it bounces, and a neck should not
 {
     if (naps()) { yaw = 0, pitch = -5; return; }
-    yaw = face.now[LOOK_X] * 9 + face.now[SHIFT_X] * 0.4f;
-    pitch = -face.now[LOOK_Y] * 5 - face.now[SHIFT_Y] * 0.5f + (shows_ == ASLEEP ? -9 : shows_ == LISTENING ? 4 : 0);
+    yaw = face.want[LOOK_X] * 9 + face.want[SHIFT_X] * 0.4f;
+    const bool shakes = shows_ == LAUGHING || shows_ == FUNNY;                  // with laughter, three times a second: that is too quick for a neck
+    pitch = -face.want[LOOK_Y] * 5 - (shakes ? 0 : face.want[SHIFT_Y] * 0.5f) + (shows_ == ASLEEP ? -9 : 0);
+    if (!act_n_ && (mode_ == THINKS || mode_ == TALKING)) lean(shows_, yaw, pitch);
+    if (nod_t_ > 0) pitch -= nod_;
+    if (far_t_ > 0) yaw = far_x_, pitch = far_y_;
 }
 
 }  // namespace boop

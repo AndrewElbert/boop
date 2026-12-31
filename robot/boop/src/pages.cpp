@@ -10,9 +10,10 @@
 
 namespace boop {
 
-const About ABOUT[PAGES] = {
+const About ABOUT[PAGES + 1] = {
     {"Face", ICON_FACE, tint::PINK}, {"Words", ICON_DAWN, tint::ORANGE}, {"Trains", ICON_TRAIN, tint::GREEN}, {"Weather", ICON_WEATHER, tint::BLUE}, {"Today", ICON_TODAY, tint::ORANGE},
     {"Timers", ICON_TIMER, tint::YELLOW}, {"Weekend", ICON_PARTY, tint::VIOLET}, {"Food", ICON_FOOD, tint::TEAL}, {"Music", ICON_MUSIC, tint::PINK},
+    {"Dance", ICON_MUSIC, tint::PINK},
 };
 
 namespace {
@@ -827,11 +828,33 @@ public:
     }
 };
 
+// ---------------------------------------------------------------- he dances, on a stage of his own (dance.h)
+class DancePage : public Page {
+public:
+    using Page::Page;
+    Sketch floor;
+    void build(lv_obj_t* root) override
+    {
+        floor.make(root, 0, 0, WIDE_PX, HIGH_PX);
+        words(root, 6, 217, WIDE_PX - 12, boop_16, mix(dance_ink(app.which_dance(), 0), 0xFFFFFF, 0.78f), dance_credit(app.which_dance()), MIDDLE);
+    }
+    void tick(float) override
+    {
+        const Dance d = app.which_dance();
+        const float t = app.dance_time();
+        floor.draw(dance_ink(d, t), [&](Scene& s) { draw_dance(s, d, t); });
+    }
+    bool moves() const override { return true; }
+};
+
 }  // namespace
+
+Page* make_dance(Boop& app) { return new DancePage(app); }
 
 Page* make_page(PageId id, Boop& app)
 {
     switch (id) {
+        case DANCE_PAGE: return make_dance(app);
         case TRAIN_PAGE: return new TrainPage(app);
         case WEATHER: return new WeatherPage(app);
         case TODAY: return new TodayPage(app);

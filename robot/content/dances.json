@@ -1,0 +1,4 @@
+{"about": "The two dances that Boop knows, and the song for each. first: at this second of the song on Spotify is the first count of the steps in boop/src/steps.h. before: so many seconds earlier the song begins. long: so many seconds after the first count he is done.", "items": [
+  {"id": "renegade", "name": "Renegade", "also": ["renegades", "the renegade", "lottery", "k camp"], "steps": "Jalaiah Harmon", "song": "spotify:track:5cGQs41IBDyR2w4VrJ38L0", "title": "Lottery (Renegade)", "artist": "K CAMP", "first": 25.83, "before": 5.23, "long": 15.7},
+  {"id": "corvette", "name": "Corvette Corvette", "also": ["corvette", "corvettes", "adderall", "popp hunna"], "steps": "Dorien Scott, @yvnggprince", "song": "spotify:track:3aAmQOxRPeKDL0HMWFA5qn", "title": "Adderall (Corvette Corvette)", "artist": "Popp Hunna", "first": 0.105, "before": 0.105, "long": 15.74}
+]}

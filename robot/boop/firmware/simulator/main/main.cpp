@@ -67,7 +67,7 @@ void read_finger(lv_indev_t*, lv_indev_data_t* data)
 
 // ---------------------------------------------------------------- what it costs
 struct Cost { int n; double tick, draw, worst, px, whole, slowest; int late; };  // whole: until the last strip is on the glass. late: longer than 40 ms
-enum { POP_UP = PAGES, ASLEEP_NOW, NONE_YET, IN_A_TALK, KINDS };
+enum { POP_UP = DANCE_PAGE + 1, ASLEEP_NOW, NONE_YET, IN_A_TALK, KINDS };
 Cost cost[KINDS];                                                               // for every screen, then pop-ups, then asleep, then the face in a talk
 char worst_at[KINDS][60];
 char last[60] = "the start";
@@ -104,7 +104,7 @@ void frame(double step, double epoch)                                           
     wait(nullptr);
     const double whole = double(clock_us() - start) / 1000 + between;
     between = 0;
-    const int which = app->busy() ? POP_UP : app->life.asleep() ? ASLEEP_NOW : app->page() == FACE && app->life.mode() != Life::IDLE ? IN_A_TALK : app->page() < PAGES ? int(app->page()) : int(NONE_YET);
+    const int which = app->busy() ? POP_UP : app->life.asleep() ? ASLEEP_NOW : app->page() == FACE && app->life.mode() != Life::IDLE ? IN_A_TALK : app->page() <= DANCE_PAGE ? int(app->page()) : int(NONE_YET);
     note(BELONGS, uint32_t(which));
     Cost& c = cost[which];
     c.n++, c.tick += think, c.draw += draw, c.px += pixels, c.whole += whole, c.late += whole > 40;
@@ -178,7 +178,7 @@ static void play(void*)
     printf("RESULT memory inside: %d before, %d at the least, so up to %d used. Outside: %d used\n", inside0, least_inside, inside0 - least_inside, outside0 - int(heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM)));
     for (int i = 0; i < KINDS; i++) if (cost[i].n) {
         const Cost& c = cost[i];
-        const char* name = i < PAGES ? ABOUT[i].name : i == POP_UP ? "pop-up or panel" : i == ASLEEP_NOW ? "asleep" : i == IN_A_TALK ? "in a talk" : "none";
+        const char* name = i <= DANCE_PAGE ? ABOUT[i].name : i == POP_UP ? "pop-up or panel" : i == ASLEEP_NOW ? "asleep" : i == IN_A_TALK ? "in a talk" : "none";
         printf("RESULT %-16s %5d pictures  think %6.2f ms  draw %6.2f ms  cable %5.1f ms  whole %5.1f ms  slowest %5.1f ms, %3d over 40  most work %6.1f ms (%s)\n", name, c.n, c.tick / c.n, c.draw / c.n, c.px / c.n * 16 / 40000.0,
                c.whole / c.n, c.slowest, c.late, c.worst, worst_at[i]);
     }

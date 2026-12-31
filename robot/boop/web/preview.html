@@ -31,12 +31,12 @@
   .base { position: absolute; left: 186px; top: 592px; width: 348px; height: 92px; border-radius: 36px 36px 30px 30px; background: linear-gradient(#f3f0ec, #cbc7c1); box-shadow: 0 26px 40px var(--shade), inset 0 8px 12px #fff }
   .lights { position: absolute; left: 34px; right: 34px; top: 40px; display: flex; justify-content: space-between }
   .lights b { width: 13px; height: 13px; border-radius: 50%; background: rgb(var(--glow) / var(--bright)); box-shadow: 0 0 calc(26px * var(--bright)) calc(9px * var(--bright)) rgb(var(--glow) / var(--bright)), inset 0 0 0 1.5px #fff6; transition: background .18s, box-shadow .18s }
-  .off .lights b { background: #bbb6ae; box-shadow: inset 0 1px 3px #0004 }
+  .lights b.off { background: #bbb6ae; box-shadow: inset 0 1px 3px #0004 }
   /* in a dark room the white case is dark, too */
   .dim .head { background: linear-gradient(170deg, #4c5064, #363a4c 58%, #282b3a); box-shadow: inset 0 -14px 26px #0004, inset 0 6px 14px #7f86a033 }
   .dim .head::before, .dim .head::after { background: linear-gradient(#3b3f51, #232634) } .dim .crown i { background: #0006 }
   .dim .glass { box-shadow: 0 1px 0 #6f7690 } .dim .neck { background: linear-gradient(90deg, #1f222e, #353949 40%, #1f222e) }
-  .dim .base { background: linear-gradient(#454a5d, #2a2e3d); box-shadow: 0 26px 40px var(--shade), inset 0 5px 10px #7f86a033 } .dim .off .lights b { background: #232634 }
+  .dim .base { background: linear-gradient(#454a5d, #2a2e3d); box-shadow: 0 26px 40px var(--shade), inset 0 5px 10px #7f86a033 } .dim .lights b.off { background: #232634 }
   .real .robot { --k: .24 !important }
   .bubble { min-height: 24px; color: var(--quiet); text-align: center; font-size: 15px; max-width: 560px }
   .shaken .all { animation: shaken .5s } @keyframes shaken { 20% { transform: scale(var(--k)) translateX(-26px) rotate(-3deg) } 45% { transform: scale(var(--k)) translateX(24px) rotate(3deg) } 70% { transform: scale(var(--k)) translateX(-14px) rotate(-2deg) } }
@@ -65,7 +65,7 @@
 </style>
 
 <main>
-  <div class="robot off" id="robot"><div class="all">
+  <div class="robot" id="robot"><div class="all">
     <div class="neck"></div>
     <div class="base"><div class="lights"><b></b><b></b><b></b><b></b><b></b><b></b></div></div>
     <div class="head" id="head">
@@ -81,6 +81,7 @@
   <div class="line"><span class="dot" id="dot"></span><span id="state">Starting</span></div>
   <section><h2>Your hands</h2><div class="row"><button class="big" id="morning">A new morning</button><button class="big" id="shake">Shake it</button><button class="big" id="lift">Pick it up</button><button class="big" id="dark" aria-pressed="false">Lights off</button><button class="big" id="real" aria-pressed="false">Real size</button></div></section>
   <section><h2>What it dreams</h2><div class="row" id="dreams"></div><small>With the lights off the dreams come by themselves. Touch the screen to wake it up.</small></section>
+  <section><h2>What it dances</h2><div class="row" id="dances"></div><small>Here without music. On the real one the song comes from Spotify, and its head and its lights do what they do here. A touch ends it.</small></section>
   <section><h2>Practice talks</h2><div class="row" id="talks"></div><small>Boop shows the screen that belongs to the answer, by itself.</small></section>
   <section id="ask" hidden><h2>Ask the real Boop</h2><form id="form"><input type="text" id="words" maxlength="200" placeholder="When is my next train?" aria-label="A question for the real Boop"><button>Ask</button></form><small>This Mac says it out loud to the robot. The face here follows along.</small></section>
   <section><h2>Screens</h2><div class="row" id="pages"></div></section>
@@ -88,11 +89,11 @@
   <section><h2>Things that happen</h2><div class="row" id="events"></div></section>
   <section><h2>What it knows</h2><div class="seg"><button id="live" aria-pressed="true">Live from your brain</button><button id="sample" aria-pressed="false">Made-up day</button></div></section>
   <section><h2>Speed on the robot</h2><div class="numbers"><b id="fps">0</b><span>pictures a second</span><b id="part">0 %</b><span>of the screen is sent again for each one</span><b id="kb">0</b><span>kB memory</span></div>
-    <div class="row" style="margin-top:10px"><button id="slow" aria-pressed="true">As slow as Boop</button></div><small>The work was counted on a simulated chip. Not measured on the robot yet.</small></section>
+    <div class="row" style="margin-top:10px"><button id="slow" aria-pressed="true">As slow as Boop</button></div><small>Guessed from what a simulated chip counted. The real one draws about 30 pictures a second.</small></section>
 </aside>
 
 <script type="module">
-import { FEELINGS, load, PAGES } from "/boop.js";
+import { DANCES, FEELINGS, load, PAGES } from "/boop.js";
 import { calm, cover, NOW, OTHERS, QUIET, SAMPLE, song, SONGS, SPOTS, TIMERS, TROUBLE, WORDS } from "/boop-sample.js";
 
 const $ = id => document.getElementById(id), robot = $("robot"), glass = $("glass"), paper = glass.getContext("2d", { alpha: false });
@@ -141,6 +142,7 @@ function connect() {
 }
 function status(on, text) { $("dot").classList.toggle("on", on), $("state").textContent = text, $("ask").hidden = !on }
 const command = m => online && live ? link.send(JSON.stringify(m)) : pretend(m);
+let practice = false;                                                           // it dances because of a button here: the real brain need not hear when that ends, or it would stop the song of the real one
 
 // without the brain, or on the made-up day, the page answers itself
 let fake = structuredClone(SAMPLE);
@@ -225,7 +227,7 @@ async function talk(name) {
 
 // ---------------------------------------------------------------- start
 const boop = await load(await (await fetch("/boop.wasm")).arrayBuffer(), {
-  send: command,
+  send: m => practice && m.do === "danced" ? practice = false : command(m),
   listen: on => { if (on) { const names = Object.keys(TALKS); talk(names[Math.floor(Math.random() * names.length)]), say("A practice talk. The microphone in this preview is off."); } else busy = 0, boop.message({ t: "mode", name: "idle" }); },
   light: percent => glass.style.filter = percent < 80 ? `brightness(${.4 + .6 * Math.sqrt(percent / 80)})` : "",       // the usual brightness shows the true colors
   sound: name => { clearInterval(ringing); if (name === "hush") return; beep(SOUNDS[name] ?? SOUNDS.tick, name === "ring" ? .1 : .05); if (name === "ring") { let n = 0; ringing = setInterval(() => ++n < 12 && boop.wasm.busy() ? beep(SOUNDS.ring, Math.min(.35, .1 + .05 * n)) : clearInterval(ringing), 1100); } },       // louder from ring to ring
@@ -273,6 +275,10 @@ const lights = on => {                                                          
 };
 $("dark").onclick = e => { const on = e.currentTarget.getAttribute("aria-pressed") !== "true"; lights(!on), say(on ? "Dark now. It yawns, falls asleep in a few seconds and puts on its night colors." : "Good morning!") };
 buttons("dreams", ["Sheep on the train", "Counting sheep", "Surfing duck", "Pizza with wings", "In space"], i => (lights(false), boop.wasm.dream(i), say("Shh. When the bubble bursts, the dream is over.")));
+buttons("dances", ["The Renegade", "Corvette Corvette"], i => {
+  if (document.body.classList.contains("dim")) lights(true);
+  practice = true, boop.message({ t: "dance", name: DANCES[i], at: -1.5 }), say(["Steps by Jalaiah Harmon.", "Steps by Dorien Scott."][i] + " Watch its head and the lights on its body, too.");
+});
 $("real").onclick = e => { const on = e.currentTarget.getAttribute("aria-pressed") !== "true"; e.currentTarget.setAttribute("aria-pressed", on), document.body.classList.toggle("real", on), say(on ? "About as small as the real screen: 2 inches. Can you still read everything?" : "") };
 $("slow").onclick = e => e.currentTarget.setAttribute("aria-pressed", slow = !slow);
 $("live").onclick = () => (store.set("live", true), choose(true)), $("sample").onclick = () => (store.set("live", false), choose(false));
@@ -284,6 +290,7 @@ addEventListener("resize", fit), fit();
 // As slow as Boop: a picture every 30 ms, every 20 under a finger, every 40 asleep, and later when there is a lot to paint (firmware/components/boop/device.cpp).
 // The work was counted on the simulated chip: 1.5 ms for a picture, 0.2 for 1,000 pixels on their way to the glass, 0.36 for 1,000 times "how far away is your edge?".
 // Times two, because the real chip also waits for its slow memory. That one is an estimate.
+const lamps = [...document.querySelectorAll(".lights b")];
 let slow = true, due = 0, hand = false, count = 0, share = 0, since = performance.now();
 function picture(ms) {
   requestAnimationFrame(picture);
@@ -293,9 +300,11 @@ function picture(ms) {
   if (sent) paper.putImageData(new ImageData(boop.pixels(), 320, 240), 0, 0);
   due = ms + Math.max(hand ? 20 : FEELINGS[boop.wasm.shows()] === "asleep" ? 40 : 30, work / .62);
   count++, share += sent / 76800;
-  const g = boop.wasm.glow(), rgb = [g >> 16 & 255, g >> 8 & 255, g & 255], bright = Math.max(...rgb) / 255;
-  robot.classList.toggle("off", bright < .05);
-  if (bright >= .05) robot.style.setProperty("--glow", rgb.map(v => Math.round(v / bright)).join(" ")), robot.style.setProperty("--bright", (.35 + .65 * bright).toFixed(2));
+  for (const [i, lamp] of lamps.entries()) {                                      // three on each side: when it dances, the sides are different
+    const g = boop.wasm.lights(i > 2 ? 1 : 0), rgb = [g >> 16 & 255, g >> 8 & 255, g & 255], bright = Math.max(...rgb) / 255;
+    lamp.classList.toggle("off", bright < .05);
+    if (bright >= .05) lamp.style.setProperty("--glow", rgb.map(v => Math.round(v / bright)).join(" ")), lamp.style.setProperty("--bright", (.35 + .65 * bright).toFixed(2));
+  }
   $("head").style.transform = `rotateY(${boop.wasm.yaw().toFixed(2)}deg) rotateX(${boop.wasm.pitch().toFixed(2)}deg)`;
   if (ms - since > 900) {
     $("fps").textContent = Math.round(count * 1000 / (ms - since)), $("part").textContent = Math.round(share / count * 100) + " %", $("kb").textContent = boop.wasm.kilobytes();
