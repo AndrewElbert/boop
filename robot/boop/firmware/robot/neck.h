@@ -13,6 +13,8 @@
 //      he speaks    then his own voice is far louder in his ear than his neck, so no sound stops him
 //      he listens   he only comes home from where he was when he spoke: as soon as nobody says anything, or not at all, and the first word stops him
 //
+// Home is straight ahead, or where somebody is: his camera finds that out (eyes.h). So when he listens he looks at whoever talks to him, and he was turned to them before they said anything.
+//
 // Nothing in here knows the chip, so tests/test_voice.py tries it on the Mac.
 #pragma once
 #include <algorithm>
@@ -32,7 +34,8 @@ public:
     static constexpr float NOD = 2;                         // while he speaks: a nod is smaller than a look around
     static constexpr int64_t GESTURE = SECOND * 9 / 10;     // from one turn to the next in a talk
     static constexpr int64_t TAIL = SECOND * 4 / 10;        // so long after his last word what he hears is still himself
-    static bool far(float yaw, float pitch) { return std::fabs(yaw) > 9 || std::fabs(pitch) > 6; }           // a long look around (src/life.cpp): farther than any glance
+    static constexpr float STRIDE = 27;                     // no way is longer than that. Whoever sits on the other side of the table gets two, with a rest between them
+    static bool far(float yaw, float pitch) { return std::fabs(yaw) > 9 || std::fabs(pitch) > 6; }           // a long look around (src/life.cpp): farther than any glance. Counted from home
     static constexpr int64_t FAR = 2 * SECOND;              // for the way there and back he does not rest longer than that, or the look is over before his head has followed
     enum Does { NOTHING, TURNS, STOPS };
     enum When { FREE, THINKS, SPEAKS, LISTENS, BUSY };      // free: nobody wants anything from him; busy: the line opens, or he does not even run yet
@@ -58,9 +61,9 @@ public:
 
     // 50 times a second: where the eyes look, in degrees. hand: somebody pets him, and he leans against it, however loud that is; rest: from one turn to the next, while he is free.
     // often false: he only comes home, and only when nobody knows where his head is
-    Does step(int64_t now, float yaw, float pitch, When when, bool hand, int64_t rest, bool often = true)
+    Does step(int64_t now, float yaw, float pitch, When when, bool hand, int64_t rest, bool often = true, float home_yaw = 0, float home_pitch = 0)
     {
-        if (!often || when == LISTENS) yaw = pitch = 0;     // to the front, whatever his face does: it learns a moment later than this neck that he listens
+        if (!often || when == LISTENS) yaw = home_yaw, pitch = home_pitch;          // to whoever is there, whatever his face does: it learns a moment later than this neck that he listens
         const bool speaks = when == SPEAKS, deaf = speaks || (hand && when == FREE), talks = speaks || when == THINKS || when == LISTENS;
         if (speaks) spoke_ = now;
         turning_ = turning_ && now - moved_ < 5 * SECOND;
@@ -70,8 +73,9 @@ public:
         if (when == BUSY || (when == LISTENS && (moved_ > spoke_ || now - heard_ < SECOND / 5 || now - spoke_ > SECOND))) { differs_ = 0; return NOTHING; }
         if (!differs_) differs_ = now;
         const int64_t wants = now - differs_;
-        if ((known_ && !often) || wants < (talks ? SECOND / 10 : SECOND / 4) || (moved_ && now - moved_ < (talks ? GESTURE : far(yaw, pitch) || far(yaw_, pitch_) ? std::min(rest, FAR) : rest))) return NOTHING;
+        if ((known_ && !often) || wants < (talks ? SECOND / 10 : SECOND / 4) || (moved_ && now - moved_ < (talks ? GESTURE : far(yaw - home_yaw, pitch - home_pitch) || far(yaw_ - home_yaw, pitch_ - home_pitch) ? std::min(rest, FAR) : rest))) return NOTHING;
         if (!deaf && when != LISTENS && heard_ && now - heard_ < (when == THINKS ? SECOND / 2 : 2 * SECOND) && wants < 10 * SECOND) return NOTHING;
+        if (known_) yaw = std::clamp(yaw, yaw_ - STRIDE, yaw_ + STRIDE), pitch = std::clamp(pitch, pitch_ - STRIDE, pitch_ + STRIDE);
         side_ = !known_ || std::fabs(yaw - yaw_) >= 1, up_ = !known_ || std::fabs(pitch - pitch_) >= 1;
         if (side_) yaw_ = yaw;
         if (up_) pitch_ = pitch;

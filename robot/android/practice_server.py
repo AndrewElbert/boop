@@ -203,6 +203,7 @@ async def main(kind, port):
     page.tries = trials.Trials(health.Health(p.store.folder))
     p.dancer.screens = lambda: ["his own"]                   # he can dance, although nobody sees it
     if kind != "empty":
+        p.eyes.missing = False                               # his eyes work and are closed, as at home on the first day. No picture ever comes here
         book(page.tries)
         p.spotify.helper = [sys.executable, "-I", str(ROBOT / "tests" / "pretend_spotify.py"), os.devnull, "open"]
         jobs.append(p.spotify.run(stop))

@@ -6,6 +6,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include "drawing.h"
 
 namespace boop {
 
@@ -53,6 +54,7 @@ public:
     bool zoned = false;                                     // it has told us the time zone; before that every clock would be wrong by hours
     uint32_t last = 0;                                      // when the brain was there for the last time
     Sky sky{};
+    Drawing drawing;                                        // of whoever sits there. Only as long as it is on the screen
     Rows<Train, 6> trains;
     char no_trains[90] = "", train_to[26] = "";                                 // train_to: the one somebody asked about or tapped
     Rows<Plan, 7> plans;

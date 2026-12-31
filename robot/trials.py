@@ -428,11 +428,11 @@ def tree(commit="HEAD"):
     return git("hash-object", "--stdin", input="\n".join(lines)).stdout.strip()[:12] if lines else ""
 
 
-TESTS = ("simulate", "alive", "boot", "install")
+TESTS = ("simulate", "alive", "boot", "install", "camera")             # the simulated chip has no camera, and a program that nobody had tried with one crashed after a second (December 31, 2026)
 
 
 def tested(name, folder=SHELF):
-    """The tests on the simulated chip call this when all is good. It counts only for what is in Git."""
+    """The tests of his program call this when all is good. It counts only for what is in Git."""
     if git("status", "--porcelain", "--", "boop").stdout.strip():
         return print("(not noted as tested: robot/boop has changes that are not in Git)")
     folder.mkdir(parents=True, exist_ok=True)

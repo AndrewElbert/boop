@@ -114,12 +114,24 @@ void Face::step(float seconds)
         if (b.kind == TEAR) b.vy += 260 * seconds;
         if (b.kind == HEART_BIT || b.kind == NOTE || b.kind == ZED) b.turn = sinf(b.age * 3.2f + b.x) * 0.22f;
         if (b.kind == STAR) b.turn += seconds * 1.5f;
+        if (b.kind == WAVING) b.turn = b.life > 1 ? sinf(b.age * 13) * 0.36f * hold(b.age * 4, 0, 1) : 0;         // the short one is a hand against yours, and holds still
         b.x += (b.vx + (b.kind == HEART_BIT || b.kind == NOTE || b.kind == ZED ? sinf(b.age * 4 + b.size) * 9 : 0)) * seconds;
         b.y += b.vy * seconds;
     }
 }
 
 // ---------------------------------------------------------------- drawing
+static void hand(Scene& s, float x, float y, float size, float turn, bool thumb, Ink edge, Ink glove)            // his own, 2 shapes: every finger is a thick line that begins in the palm. It turns around the wrist
+{
+    static const Point OPEN[] = {{-6, 10}, {6, 10}, {6, 4}, {13, -13}, {4, 3}, {6, -20}, {0, 3}, {-3, -21}, {-4, 3}, {-11, -17}, {-6, 5}, {-17, -1}, {-6, 9}}, UP[] = {{8, 11}, {-7, 11}, {-7, 5}, {8, 5}, {8, -1}, {-5, -1}, {-5, -15}};
+    const Point* from = thumb ? UP : OPEN;
+    const int n = thumb ? int(sizeof UP / sizeof *UP) : int(sizeof OPEN / sizeof *OPEN);
+    const float c = cosf(turn) * size, d = sinf(turn) * size;
+    Point p[sizeof OPEN / sizeof *OPEN];
+    for (int i = 0; i < n; i++) p[i] = {x + from[i].x * c - (from[i].y - 16) * d, y + 16 * size + from[i].x * d + (from[i].y - 16) * c};
+    s.line(p, n, 12.5f * size, edge), s.line(p, n, 7.5f * size, glove);
+}
+
 void Face::draw(Scene& s, float x, float y, float scale, bool small) const
 {
     const Look& l = *look;
@@ -194,6 +206,7 @@ void Face::draw(Scene& s, float x, float y, float scale, bool small) const
             case STAR: s.spark(b.x, b.y, k, 0.26f, b.turn, l.spark); break;
             case WHAT: s.text(b.x, b.y, "?", k, l.tone(tint::BLUE)); break;
             case WOW: s.text(b.x, b.y, "!", k, l.tone(tint::ORANGE)); break;
+            case WAVING: case THUMB: hand(s, b.x, b.y + (1 - in) * 26, k, b.turn, b.kind == THUMB, l.line, l.eye); break;
             case PUFF: s.fade(out * 0.7f), s.cloud(b.x, b.y, k * (1 + t), k * (0.8f + 0.6f * t), l.puff); break;
             default: break;
         }

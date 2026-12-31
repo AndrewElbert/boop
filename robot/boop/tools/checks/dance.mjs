@@ -74,7 +74,7 @@ check("no finger finds the stage by turning the pages", !sent(b).length && b.pag
 const shown = (all, side, k) => { let now = 0, since = -9; return all.map(a => { const c = [16, 8, 0].map(s => (a[side] >> s & 255) * k & (s === 8 ? 252 : 248)); if (a.t - since >= .1 && `${c}` !== `${now}`) now = c, since = a.t; return { t: a.t, v: bright(now || [0, 0, 0]) / bright([255 * k, 255 * k, 255 * k]) }; }); };
 const bright = c => [.2126, .7152, .0722].reduce((sum, part, i) => sum + part * (c[i] / 255) ** 2.2, 0);
 for (const name of DANCES) {
-  b = await on(name, -2); const all = [];
+  b = await on(name, -5); const all = [];
   while (b.page() === "Dance") b.run(.03), all.push({ t: at(b), yaw: b.wasm.yaw(), pitch: b.wasm.pitch(), left: b.wasm.lights(0), right: b.wasm.lights(1) });
   const real = all.filter(a => a.t > -29), most = k => Math.max(...real.map(a => Math.abs(a[k])));
   if (process.argv.includes("show")) console.log(name, "seconds", real.at(-1).t.toFixed(1), " head to the side", most("yaw").toFixed(1), " up", Math.max(...real.map(a => a.pitch)).toFixed(1), " down", Math.min(...real.map(a => a.pitch)).toFixed(1));

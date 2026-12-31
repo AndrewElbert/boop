@@ -318,6 +318,53 @@ template <class D, class C> struct Cut {
     }
 };
 
+template <class S> const Point* corners(const S& s, Point* p)                    // of a box: the middles of its four round ones
+{
+    const float *v = s.a, w = v[2] - v[4], h = v[3] - v[4];
+    return p[0] = {v[0] - w, v[1] - h}, p[1] = {v[0] + w, v[1] - h}, p[2] = {v[0] + w, v[1] + h}, p[3] = {v[0] - w, v[1] + h}, p;
+}
+
+// A box as it lies on the glass. It looks the same from above and from below, so what is on the left of its middle up there is on the right down here
+struct Block {
+    struct Line {                                                               // around a box without round corners, so far away from it everywhere
+        float tx, ty, lx, ly, r, up, along, at, down, across, there;            // its highest corner and the one on the left, from its middle. To the left the side between them ends in the row up, and the next one in the row down
+        float arc(float x, float y) const { const float w = r * r - y * y; return w > 0 ? root(w) - x : -FAR; }
+        float reach(float y) const                                              // how far that row goes to the left
+        {
+            if (y < up) return y < ty + (up - ly) ? arc(tx, y - ty) : at + y * along;
+            return y < ly + (down + ty) ? arc(lx, y - ly) : y < down ? there + y * across : arc(-tx, y + ty);
+        }
+    } line[2];                                                                  // half a point outside of the box its edge begins, half a point inside it is full
+    float mx, my, w, h, r, cs, sn, full;
+    Ink ink;
+
+    template <class S> explicit Block(const S& s) : mx(s.ox + (s.a[0] * s.cs - s.a[1] * s.sn) * s.s), my(s.oy + (s.a[0] * s.sn + s.a[1] * s.cs) * s.s), w(s.a[2] * s.s), h(s.a[3] * s.s), r(s.a[4] * s.s), cs(s.cs), sn(s.sn), full(float(s.alpha + (s.alpha >> 7))), ink(s.ink)
+    {
+        if (fabsf(sn) > fabsf(cs)) { const float c = cs; cs = -sn, sn = c, std::swap(w, h); }                // it stands more than it lies: the same box with another side below
+        if (cs < 0) cs = -cs, sn = -sn;
+        if (fabsf(sn) < 0.0003f) sn = 0, cs = 1;
+        const float steep = per_root(cs * cs), level = sn == 0 ? 0 : per_root(sn * sn), way = sn < 0 ? -1 : 1;                   // of the two sides on the left one is steep and one nearly level
+        for (int i = 0; i < 2; i++) {
+            Line& o = line[i];
+            const float in = i ? high(r, EDGE_PX) : r, a = w - in, b = h - in;
+            o.r = i ? in - EDGE_PX : r + EDGE_PX;
+            if (a < 0 || b < 0) { o = {}, o.up = FAR; continue; }        // too thin to be full anywhere
+            o.tx = -way * a * cs + b * sn, o.ty = -way * a * sn - b * cs, o.lx = -a * cs - way * b * sn, o.ly = -a * sn + way * b * cs;
+            const float n = way > 0 ? -sn : -cs, m = way > 0 ? cs : -sn, k = way > 0 ? steep : level, q = way > 0 ? level : steep;        // how much the two sides look up and down, and how much a row goes along them
+            o.up = o.ly + o.r * n, o.along = -n * k, o.at = (o.r + o.ty * n) * k - o.tx;
+            o.down = -o.ty + o.r * m, o.across = -m * q, o.there = (o.r + o.ly * m) * q - o.lx;
+        }
+    }
+    [[gnu::noinline]] void rim(uint16_t* row, int x, int to, float down) const  // the points on its edge: how much of each lies in it
+    {
+        const float u = down * sn, v = down * cs;
+        for (float at = float(x) + 0.5f; x < to; x++, at++) {                   // each one for itself, never from the one before it: a point has to look the same when only a part of him is painted anew
+            const float px = at - mx, d = box_at(u + px * cs, v - px * sn, w, h, r);
+            if (d < EDGE_PX) row[x] = blend(row[x], ink, uint32_t(low((EDGE_PX - d) * full, full)));
+        }
+    }
+};
+
 Sides sides, cutter;                                                            // the shape that is painted now, and the one that cuts it off. Too big for the stack
 int cuts;                                                                       // the number of that one: mostly it cuts off more than one, and is made only once for a strip
 
@@ -388,7 +435,7 @@ int Scene::add(uint8_t kind, Ink ink, int inside, float l, float t, float r, flo
 
 int Scene::box(float x, float y, float w, float h, float round, Ink ink, int inside)
 {
-    float a[] = {steady(x), steady(y), steady(w * 0.5f), steady(h * 0.5f), low(round, low(w, h) * 0.5f)};
+    const float hw = steady(w * 0.5f), hh = steady(h * 0.5f), a[] = {steady(x), steady(y), hw, hh, low(round, low(hw, hh))};
     return add(BOX, ink, inside, x - w / 2, y - h / 2, x + w / 2, y + h / 2, a, 5);
 }
 
@@ -703,6 +750,30 @@ int Scene::eyeball(Picture& pic, const Shape& s, const Reach& all, Area a) const
     return looked;
 }
 
+// A box: his head, a card, a button. How far each of its rows goes to the left and to the right can be reckoned: with its edge, and where it is full. So nobody has to look
+// for it, and only the points on its edge are left to ask
+int Scene::block(Picture& pic, const Shape& s, Area a) const
+{
+    const Block b(s);
+    const int full = s.alpha + (s.alpha >> 7);
+    int looked = 0;
+    for (int y = a.y0; y < a.y1; y++) {
+        const float down = float(y) + 0.5f - b.my;
+        float far[2][2];                                                        // with its edge, where it is full; to the left, to the right
+        for (int i = 0; i < 4; i++) far[i >> 1][i & 1] = b.line[i >> 1].reach(i & 1 ? -down : down);
+        const int from = int(high(ceilf(b.mx - far[0][0] - 0.51f), float(a.x0))), to = int(low(floorf(b.mx + far[0][1] + 0.51f), float(a.x1)));
+        if (from >= to) continue;
+        int begins = to, ends = to;
+        if (far[1][0] + far[1][1] > 0) begins = int(hold(floorf(b.mx - far[1][0] + 0.51f), float(from), float(to))), ends = int(hold(ceilf(b.mx + far[1][1] - 0.51f), float(begins), float(to)));
+        uint16_t* row = pic.row(y);
+        if (from < begins) b.rim(row, from, begins, down);
+        if (begins < ends) fill(row + begins, ends - begins, s.ink, full);
+        if (ends < to) b.rim(row, ends, to, down);
+        looked += begins - from + to - ends;
+    }
+    return looked;
+}
+
 template <class D> int Scene::cutout(Picture& pic, const Shape& s, Area a, const Area& strip, D& shape, float soft) const
 {
     if (s.inside < 0) return run(pic, s, a, shape, soft);
@@ -733,13 +804,12 @@ int Scene::paint(Picture& pic, Area only) const
         const Area a = Area{r.x0, r.y0, r.x1, r.y1}.cut(only);
         const Shape& s = list_[i];
         const float* v = s.a;
-        const auto corners = [&](const Point* p, int n, bool closed, bool full, float round) { sides.make(s, p, n, closed, full, round, a.y0, a.y1), looked += cutout(pic, s, a, only, sides, 1); };
+        const auto lines = [&](const Point* p, int n, bool closed, bool full, float round) { sides.make(s, p, n, closed, full, round, a.y0, a.y1), looked += cutout(pic, s, a, only, sides, 1); };
         const auto any = [&](auto shape) { looked += run(pic, s, a, shape, 1); };
         switch (kind_[i]) {
             case BOX: {
-                const float w = v[2] - v[4], h = v[3] - v[4];
-                const Point p[] = {{v[0] - w, v[1] - h}, {v[0] + w, v[1] - h}, {v[0] + w, v[1] + h}, {v[0] - w, v[1] + h}};
-                corners(p, 4, true, true, v[4]);
+                Point p[4];
+                if (s.inside < 0) looked += block(pic, s, a); else lines(corners(s, p), 4, true, true, v[4]);
                 break;
             }
             case SPARK: {
@@ -749,12 +819,12 @@ int Scene::paint(Picture& pic, Area only) const
                     const float k = j & 1 ? v[2] * v[3] : v[2], x = k * TURN[j], y = k * TURN[(j + 6) % 8];
                     p[j] = {v[0] + x * v[5] - y * v[4], v[1] + x * v[4] + y * v[5]};
                 }
-                corners(p, 8, true, true, 0.6f);
+                lines(p, 8, true, true, 0.6f);
                 break;
             }
-            case LINE: corners(points_ + s.first, s.count, false, false, v[0]); break;
-            case EDGE: corners(points_ + s.first, s.count, true, false, v[0]); break;
-            case SHAPE: corners(points_ + s.first, s.count, true, true, v[0]); break;
+            case LINE: lines(points_ + s.first, s.count, false, false, v[0]); break;
+            case EDGE: lines(points_ + s.first, s.count, true, false, v[0]); break;
+            case SHAPE: lines(points_ + s.first, s.count, true, true, v[0]); break;
             case UNDER: {
                 cuts = i, cutter.make(s, points_ + s.first, s.count, true, true, 0, only.y0, only.y1);
                 Under u{cutter};

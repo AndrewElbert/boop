@@ -5,7 +5,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 HERE = Path(__file__).resolve().parent.parent
 HEALTH = {"health", "watch", "off", "leave"}                                          # only for the pages about his health
-COMMANDS = set("say ask effect music dance volume head feel light remind cancel heard snooze remember forget undo message unsend list home hush restart events spot playlist words".split()) | HEALTH
+COMMANDS = set("say ask effect music dance volume head feel light remind cancel heard snooze remember forget undo message unsend list home hush restart events spot playlist words eyes".split()) | HEALTH
 VOID = set("area base br col embed hr img input link meta source track wbr".split())
 JSC = "/System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc"
 bad = 0

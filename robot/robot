@@ -10,6 +10,8 @@
 #   robot health      is he well? What is good, what is not, and where to look. robot health page: with curves, in the browser
 #   robot monitor     how he is, in two words and live, in a small window that stays open on this Mac, with his eyes in the menu bar. It opens again at every login. robot monitor off: no more
 #   robot trial       changes to him that are being tried out, with their brakes: what is open, what stayed, what was taken back
+#   robot eyes        may he look, and what does it cost? robot eyes open | close: the same as the switch on the phone page. robot eyes practice 60: a drawn person walks in front of him for a minute, to
+#                     see how he moves. His camera paints a test card meanwhile, so nothing of this room is in any picture
 #   robot boop look   which programs are on the robot, and which one starts (needs the USB cable, like the next three)
 #   robot boop copy /Volumes/STICK    a second copy of the robot's backup, on a USB stick. robot boop copy here: in a folder of its own on this Mac
 #   robot boop put    Boop's own program onto the robot. This only checks if everything is ready; with --yes behind it, it does it
@@ -103,9 +105,9 @@ print("Tools used: %d since the start" % s["calls"])
 PY
 }
 
-helpers() {   # the small programs for sound and Spotify, each one only when its source is newer
+helpers() {   # the small programs for sound, Spotify and his eyes, each one only when its source is newer
     local p
-    for p in player speaker spotify; do
+    for p in player speaker spotify eyes; do
         [ "$here/app/$p" -nt "$here/app/$p.swift" ] && continue
         swiftc -O "$here/app/$p.swift" -o "$here/app/$p.new" && mv "$here/app/$p.new" "$here/app/$p" && echo "app/$p is new." && continue
         rm -f "$here/app/$p.new"; echo "app/$p.swift can't be built, so nothing was changed."; return 1
@@ -121,6 +123,7 @@ case "${1:-}" in
     pulse) "$python" "$here/boop/tools/pulse.py" "$here/data/pulse.json" ;;
     health) "$python" "$here/health.py" "${@:2}" ;;
     trial) "$python" "$here/trials.py" "${@:2}" ;;
+    eyes) "$python" "$here/eyes.py" "${@:2}" ;;
     monitor)
         launchctl bootout "gui/$(id -u)/com.homelab.boop-monitor" 2>/dev/null
         if [ "${2:-}" = off ]; then rm -f "$watcher"; echo "It is closed, and it no longer opens at login. Open it again with: robot monitor"; exit 0; fi

@@ -32,6 +32,7 @@ Everything goes through one command:
 | `monitor` | How is he, and do I have to do something? A small colored widget that stays on this Mac's screen, with his eyes in the menu bar. A click opens it or makes it small, a drag moves it. It can't be closed by accident: right click on the eyes, "Close ...", then type bye. It opens again at every login, and `monitor off` ends that |
 | `health` | How he is, part by part. `health page` shows all numbers and curves in the browser |
 | `trial` | The changes that are being tried out on him: which one is open, what stayed, what went back. `trial undo --why "..."` takes the open one back |
+| `eyes` | May he look, and what does it cost? `eyes open` and `eyes close` are the same switch as on the phone page. `eyes practice` lets a drawn person walk in front of him for a minute, without a real picture |
 | `pulse` | How Boop's own program feels on the robot: how fast it draws, how much memory is free, whether it crashed |
 | `log` | The last things that happened |
 | `test` | All tests, less than a minute. `test quiet` leaves out the one that opens the loudspeaker |
@@ -67,7 +68,9 @@ Wake the robot with **"Hi, Stack Chan"**. The question may follow in the same br
 | Exact numbers | "18 percent tip on 64 dollars split three ways." "How many days until July 4?" "Roll two dice." |
 | Languages | "How do you say good night, dear mom, in Russian?" The laptop says it with a Russian voice. 18 languages. |
 | Music, from your Spotify app | "Play Espresso by Sabrina Carpenter." "Something for cooking." "Play my gym playlist." "More like this." "Something like Coldplay." "Next." "Play it again." "What song is this?" "Louder." "Stop in 30 minutes." "Wake me up at 7 with jazz." Needs the Spotify app on the Mac, somebody logged in there, and one click on Allow. |
-| Two dances from TikTok | "Dance the Renegade." "Do Corvette Corvette." The song comes from Spotify and begins about five seconds before the first step. On his screen he has arms and legs, and his real head and his lights dance along. A finger on the screen or his name ends it, and the music from before comes back. The phone page has two buttons for it, under Sounds. |
+| Three dances | "Dance the Renegade." "Do Corvette Corvette." "Do the Soulja Boy", or just "Hit em with it!" The song comes from Spotify and begins about five seconds before the first step. On his screen he has arms and legs, and his real head and his lights dance along. A finger on the screen or his name ends it, and the music from before comes back. The phone page has a button for each, under Sounds. |
+| His eyes | "Open your eyes." "Do you see me?" "Which color is this?" "Draw me!" "Close your eyes." Until you say so, he looks at nobody. With open eyes he looks at whoever is there, says hello when you come back, smiles back, waves back, and an open hand stops an alarm, the music, or himself. A small green dot on his screen shows when he looks. The Mac looks at his pictures and forgets them at once: none is saved, none leaves your home. A photo is something else: "What do you see?" takes one, with closed eyes, too, shows it on his whole screen, and it goes to the voice cloud. |
+| Quiet, please | "Stop." "Quiet." "That's enough." "Bye!" "See you later." He says nothing more, and the talk is over. "Stop" also ends an alarm or the music, "bye" lets it play. While he is speaking, call him first: "Hi, Stack Chan ... stop!" |
 | Sounds | "Play rain." "A fireplace, please." "Stop it in 30 minutes." "Give me a drumroll." |
 | Beep, its big brother | "Ask Beep what he thinks of you." "Argue with Beep about pizza." |
 | Stories | "Tell a story with a giant and a mouse, with their voices." |

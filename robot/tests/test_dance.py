@@ -40,9 +40,12 @@ async def soon(test, seconds=4.0):
 def names():
     which = dance.Dancer.which
     check("the names that people say", all((which(w) or {}).get("id") == want for w, want in {"renegade": "renegade", "the Renegade": "renegade", "do the renegade dance, please": "renegade", "Corvette, Corvette": "corvette",
-          "the TikTok corvette": "corvette", "corvette corvette": "corvette"}.items()))
+          "the TikTok corvette": "corvette", "corvette corvette": "corvette", "the Soulja Boy": "crank", "do the soulja boy dance": "crank", "Crank That (Soulja Boy)": "crank", "soldier boy": "crank", "crank dat": "crank"}.items()))
+    check("hit em with it, and all the ways to say that: Crank That", all((which(w) or {}).get("id") == "crank" for w in ("hit em with it", "Hit 'em with it!", "hit them with it", "hit him with it", "hit em with that", "hit 'em with that, Boop",
+          "hit em with it, soulja boy", "hit em", "hit it")), [w for w in ("hit em with it", "hit them with it", "hit him with it", "hit em with that", "hit em", "hit it") if (which(w) or {}).get("id") != "crank"])
+    check("but whoever names another dance gets that one", which("hit em with the renegade")["id"] == "renegade" and which("hit em with it, do the corvette")["id"] == "corvette")
     check("and those of other dances", not any(which(w) for w in ("the macarena", "floss", "savage", "", "dance")), [w for w in ("the macarena", "floss", "savage", "", "dance") if which(w)])
-    made = {k: (60 / float(bpm), float(ends)) for k, (bpm, ends) in zip(("renegade", "corvette"), re.findall(r'steps\("[^"]+", (\d+), \w+_KEYS, \w+_PARTS, (\d+),', (HERE / "boop/src/dance.cpp").read_text()))}
+    made = {k: (60 / float(bpm), float(ends)) for k, (bpm, ends) in zip(("renegade", "corvette", "crank"), re.findall(r'steps\("[^"]+", (\d+), \w+_KEYS(?:\.k)?, \w+_PARTS, ([\d.]+)f?,', (HERE / "boop/src/dance.cpp").read_text()))}
     check("the brain and the screen agree when a dance is over", len(made) == len(dance.DANCES) and all(abs((made[d["id"]][1] - 1) * made[d["id"]][0] - d["long"]) < 0.05 for d in dance.DANCES), made)
     check("every dance names its song, the song's address and who made up the steps", all(spotify.address(d["song"]) == d["song"] and len(d["steps"]) > 3 and d["title"] and d["artist"] for d in dance.DANCES), dance.DANCES)
     check("the song begins about five seconds before the steps, as the owner wants it, or the steps begin with the song", all(4 <= d["before"] <= 6 and d["before"] <= d["first"] or d["before"] == d["first"] < 0.5 for d in dance.DANCES), dance.DANCES)
@@ -204,17 +207,22 @@ async def talks():
         p.dancer.over()
         await p.dancing
         no = await p.call("dance", {"name": "the macarena"})
-        check("another dance: a friendly no that names both", has(no, "don't know", "Renegade", "Corvette Corvette", "ask"), no)
+        check("another dance: a friendly no that names all three", has(no, "don't know", "Renegade", "Corvette Corvette", "Crank That", "ask"), no)
         n.state, seen = "idle", []
         p.dancer.perform = lambda d: seen.append(d["id"]) or asyncio.sleep(0)
-        for words in ("dance", "do the renegade", "dancing the corvette"):
+        for words in ("dance", "do the renegade", "dancing the corvette", "Hit 'em with it!"):
             await p.call("fun", {"kind": words})
         for words in ("", "any", "something"):
             await p.call("dance", {"name": words})
-        check("the other tool passes a dance on, and without a name he picks one", len(seen) == 6 and seen[1:3] == ["renegade", "corvette"], seen)
+        check("the other tool passes a dance on, and without a name he picks one", len(seen) == 7 and seen[1:4] == ["renegade", "corvette", "crank"], seen)
         check("a show: he has none", has(await p.call("fun", {"kind": "magic show"}), "no shows"))
         p.dancer.screens = lambda: []
-        check("no screen has a line: he says so", has(await p.call("dance", {"name": "renegade"}), "no line") and len(seen) == 6)
+        check("no screen has a line: he says so", has(await p.call("dance", {"name": "renegade"}), "no line") and len(seen) == 7)
+        p.dancer.screens, p.dancer.able = lambda: ["a screen"], False
+        old = await p.call("dance", {"name": "crank"})
+        for _ in range(12):
+            await p.call("dance", {"name": ""})
+        check("his program is older than the third dance: he says so, and never picks it by himself", has(old, "next program", "Tell them") and len(seen) == 19 and "crank" not in seen[7:], (old, seen[7:]))
 
 
 async def trouble():

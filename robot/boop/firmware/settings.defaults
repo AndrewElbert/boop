@@ -43,6 +43,8 @@ CONFIG_BT_CTRL_RUN_IN_FLASH_ONLY=y
 CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 # What only a flash chip with eight wires needs: 2.8 kB for nothing. Boop's has four, and on the other pins hang his display and his loudspeaker
 CONFIG_SPI_FLASH_SUPPORT_MXIC_OPI_CHIP=n
-# The camera's driver keeps two strips of a picture in there all day, for a photo now and then. Of itself it takes the most that it may: 30 kB. Half of that is 12 rows in a strip, and 1.8 ms
-# until its place is needed again. The task that fetches it is the second most important one on the chip
-CONFIG_CAM_CTRL_DVP_DMA_BUFFER_SIZE=16384
+# The camera's driver keeps two strips of a picture in there all day, whether anybody looks or not. Of itself it takes the most that it may: 30 kB. This is a quarter of it: 6 rows in a strip, and
+# about 1 ms until its place is needed again. The task that fetches it is the second most important one on the chip. "robot pulse" counts the strips that came too late (eyes.cc)
+CONFIG_CAM_CTRL_DVP_DMA_BUFFER_SIZE=8192
+# That driver also prints from inside an interrupt, and the words for it lie in the flash. While the flash is being erased nobody can read there: the chip would stop. An agent found that by reading
+CONFIG_CAM_CTRL_DVP_LOG_ENABLE=n

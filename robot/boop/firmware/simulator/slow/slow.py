@@ -16,6 +16,7 @@ the time for 18.7 pictures a second, 41 % for 12.2). With 0 it is alone in the c
 
 So trust the comparison of two runs, and which function is on top. Do not trust the last ten percent, and not a change that only moves lines between the caches."""
 import csv
+import re
 import shutil
 import subprocess
 import sys
@@ -23,8 +24,9 @@ import time
 from pathlib import Path
 
 DATA, BACK, CODE = 1.85, 1.75, 1.10                                             # microseconds: to get a line of data, to write one back, to get a line of code
-KINDS = ["Face", "Words", "Trains", "Weather", "Today", "Timers", "Weekend", "Food", "Music", "Dance", "pop-up", "asleep", "nothing", "talk", "made", "big"]
-HALF, MADE, BIG = 320 * 240 // 2, 14, 15                                        # as in slow.c
+KINDS = ["Face", "Words", "Trains", "Weather", "Today", "Timers", "Weekend", "Food", "Music", "Dance", "Drawing", "pop-up", "asleep", "nothing", "talk", "made", "big"]
+HALF, MADE, BIG = 320 * 240 // 2, KINDS.index("made"), KINDS.index("big")        # as in slow.c
+assert (len(KINDS), MADE) == tuple(int(n) for n in re.search(r"CLASSES = (\d+), MADE = (\d+)", (Path(__file__).parent / "slow.c").read_text()).groups()), "KINDS here and the numbers in slow.c differ"
 work = Path(sys.argv[1]).resolve()
 here = Path(__file__).resolve().parent
 
@@ -65,7 +67,7 @@ def pictures(name):
 def table():
     rows, before = pictures("frames.csv"), pictures("before.csv")
     print("\n           pictures strips points | ms for one: think paint    all  (before)  worst (before) | a strip:   ms instructions clocks for one  lines of data, back, code | ms on the wire")
-    for k in sorted(rows, key=lambda k: (k not in (0, 12, 10), k)):
+    for k in sorted(rows, key=lambda k: (KINDS[k] not in ("Face", "talk", "asleep"), k)):
         p, old = rows[k], before.get(k)
         n = len(p)
         mean = [sum(v[i] for v in p) / n for i in range(12)]

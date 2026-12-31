@@ -24,6 +24,7 @@ import agenda
 import audio
 import dance
 import day
+import eyes
 import guide
 import logbook
 import mbta
@@ -32,6 +33,7 @@ import nearby
 import outings
 import pocket
 import outlook
+import portrait
 import spotify
 import spots
 import sums
@@ -129,6 +131,7 @@ class Powers:
         self.spotify = room.spotify = spotify.Spotify(store)
         self.spotify.listeners.append(room.tune)
         self.dancer = dance.Dancer(room, room.nerve)
+        self.eyes = eyes.Eyes(store)                             # what his camera sees. remote.py brings the pictures
         self.morning = morning.Morning(self)
         clock.away, clock.alone, clock.tune, clock.dawn = self.pocket.missed, self.by_itself, self.tune_in, self.dawn
         self.who, self.who_at, self.last_call, self.calls, self.busy = "", 0.0, 0.0, 0, ""          # busy: the tool that works right now
@@ -138,6 +141,7 @@ class Powers:
         self.ahead, self.ahead_at = None, -1e9                    # the job that fetches before anybody asks, and when it began for the last time
         self.town = None, -1e9                                    # the town somewhere else that they asked about last, and when
         self.nerve.listeners.append(self._wakes)
+        self.beating = None                                      # the right speed for CPR: help_now
         self.tools = {n: m for n, m in inspect.getmembers(self, inspect.ismethod) if hasattr(m, "power")}
         self.decks = {}
 
@@ -803,7 +807,9 @@ class Powers:
         return "The volume is %d percent now." % round(100 * self.room.set_volume(number / 100 if number else self.room.volume * (1.45 if do == "louder" else 0.65)))
 
     async def quiet(self):
-        """No music and no calm sound any more. -> whether there was something to stop"""
+        """No music, no calm sound and no ticking any more. -> whether there was something to stop"""
+        if self.beating:
+            self.beating.cancel()                                # it may be about to begin: help_now
         danced = await self.dancer.leave()
         return await self.room.stop_music() or danced
 
@@ -818,19 +824,65 @@ class Powers:
         path = await asyncio.to_thread(synth.ambient, noise)
         return await self.room.play(path, noise), "the sound of %s" % noise
 
-    @power("Dance! When somebody wants you to dance. You know two dances from TikTok, the Renegade and Corvette Corvette, with their songs, and no others.", name="renegade or corvette. Empty: any dance.")
+    @power("Dance! When somebody wants you to dance. And AT ONCE, with crank, when somebody says: Hit em with it! Or hit them with it, hit 'em with that, or anything like it: in this house that always means Crank That. "
+           "You know three dances with their songs, and no others: the Renegade, Corvette Corvette, and Crank That, which many call the Soulja Boy.", name="renegade, corvette or crank. Hit em with it: crank. Empty: any dance.")
     async def dance(self, name: str = "") -> str:
         d = self.dancer.which(name)
         if not d and spoken(name).strip().lower() not in ("", "any", "any dance", "dance", "something", "you choose", "a dance"):
-            return "You don't know that dance. You know two: the Renegade, and Corvette Corvette. Say that in one friendly sentence and ask which one they want to see."
-        problem = self.dancer.trouble()
+            return "You don't know that dance. You know three: the Renegade, Corvette Corvette, and Crank That. Say that in one friendly sentence and ask which one they want to see."
+        d = d or random.choice([d for d in dance.DANCES if self.dancer.knows(d)])
+        problem = self.dancer.trouble(d)
         if problem:
             return problem + " Tell them in one short sentence."
-        d = d or random.choice(dance.DANCES)
         slow = self.dancer.slowly()
         self.dancing = asyncio.ensure_future(self.dancer.perform(d))              # it goes on long after this answer
         now = slow + " Say only that, short and excited, such as: Ten seconds, I am warming up!" if slow else "The song begins as soon as you are silent. So say only two or three excited words, such as: Watch this!"
         return "You dance the %s now. %s %s made up the steps; whoever asks may know that.%s" % (d["name"], now, d["steps"], self.done("fun", "dance"))
+
+    @power("Your eyes: a camera that looks at whoever is there. Use it when somebody asks if you see them or who is there, wants you to draw them, to open or close your eyes, says look at me or don't look, or asks "
+           "which color something has that they hold up. To see a thing or to read something, take a photo instead.",
+           what="see: who is there right now. draw: a portrait of them on your screen. color: of what they hold up. open or close: your eyes, only when somebody wants that.")
+    async def look(self, what: str = "see") -> str:
+        e, what = self.eyes, spoken(what).strip().lower()
+        if e.missing:
+            return "Your eyes don't work here: a program on the laptop is missing. Say that in one short sentence."
+        if not e.able:
+            return "Your eyes come with your next program, and that one is not on you yet. Say that in one short sentence."
+        said = set(what.split())
+        if said & {"close", "closed", "shut", "off", "stop", "away"}:
+            e.let(False)
+            return "Your eyes are closed: you look at nobody until somebody asks you to open them. Say that in one short sentence."
+        if said & {"open", "on", "start"}:
+            if not e.may and not eyes.asked(self.nerve.talk, time.time()):
+                return "Nobody has asked you to open your eyes, so they stay closed. Ask in one short sentence whether you may."
+            if not e.watching:
+                return "Your own screen is not on the line to the laptop right now, so you can't open your eyes. Say that in one short sentence."
+            new = not e.may
+            e.let(True)
+            return ("Your eyes are open now. %sTell them in two short, happy sentences: you look at whoever is there and wave back, and the small green dot on your screen says that you look. Only if they ask: the laptop next to you looks "
+                    "at your pictures and forgets them at once, none is saved, and none leaves this home.%s" % ("" if e.knows else "At first you look around once, to learn how your head moves. ", self.done("fun", "eyes") if new else ""))
+        if not e.may:
+            return "Your eyes are closed, because nobody has allowed you to look. Say so in one short sentence and ask if you may open them."
+        blind = "It is dark, and in the dark your eyes rest: you take no picture then. Say so in one short sentence." if self.pulse.get("dark") else ""
+        if "colo" in what:
+            seen = await e.look("color")
+            if not seen:
+                return blind or "You could not see it: no picture came. Ask them to hold it right in front of your face and to ask again, in one short sentence."
+            if seen["picture"].light < 25:
+                return "It is too dark for colors. Say so in one short sentence."
+            return "What is in the middle of your picture is %s (red %d, green %d, blue %d). Say the color in a few words. If they want you to be that color, set your lights to it." % (eyes.color_name(seen["color"]), *seen["color"])
+        if re.search(r"draw|portrait|sketch|paint|picture", what):
+            seen = await e.look("draw")
+            if not seen:
+                return blind or "Your paper stays empty: no picture came. Say so in one short sentence and offer to try it again."
+            if seen["picture"].light < 25:
+                return "It is too dark to draw. Say so in one short sentence."
+            lines = await asyncio.to_thread(portrait.strokes, seen)
+            if not lines or not e.show({"t": "drawing", "lines": portrait.pack(lines)}):
+                return "There was no whole face in your picture, so your paper stays empty. Ask them to sit right in front of you, an arm's length away, and to say it once more. One short sentence."
+            return ("You are drawing them right now, with a pencil on your own screen. It takes about ten seconds. Say one short, charming sentence while you draw, such as: Hold still, I am an artist! Never say how they look. "
+                    "Only if they ask: nobody keeps the drawing, it is gone when your face comes back." + self.done("fun", "draw"))
+        return e.who() + " Say it in one short sentence, your own way. You don't know who they are, so never guess a name, an age or how they look."
 
     @power("Play one short sound effect from the laptop at the right moment, to be funny or dramatic.", name="Such as: drumroll, tada, sad trombone, rimshot, applause, laser, boing, record scratch, magic, thunder, fart, crickets.")
     async def sound(self, name: str) -> str:
@@ -901,7 +953,7 @@ class Powers:
 
     @power("Fun things that are new every time. Not a show: you have none. Whoever wants one hears that from you in one friendly sentence.", kind="fact, fortune, hype, compliment, tongue twister, question, word (of the day), bedtime (story idea), thought or kind (words).")
     async def fun(self, kind: str = "") -> str:
-        if re.search(r"\bdanc|\brenegade|\bcorvette", kind.lower()):
+        if re.search(r"\bdanc|\brenegade|\bcorvette|\bcrank|\bsou?lja|\bsoldier boy|\bhit\W+(th|h)?[ei]m\b", kind.lower()):
             return await self.dance(re.sub(r"\b(a|the|dance|dancing)\b", " ", kind.lower()).strip())
         if re.search(r"\bshows?\b(?! (me|us)\b)|\bperform", kind.lower()):                # all taken out on 2026-12-30
             return "You have no shows right now. Say that in one friendly sentence, and do not act one out."

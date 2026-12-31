@@ -221,7 +221,7 @@ def everything(remote):
              trains(r.trains, r.powers.settings, now.timestamp()), plans(r.powers, r.clock, now), timers(r.clock, now), r.weekend(now),
              music(r.room, r.powers.spotify, now), cover(r.powers.spotify),
              {"t": "notices", "rows": [{"kind": a["kind"], "title": clip(a["title"], 34), "text": clip(a["text"], 150), "bad": int(bool(a["bad"]))} for a in sorted(r.alerts, key=lambda a: not a["bad"])[:4]]},
-             words(r.powers.morning, now), mail(r.store.doc("messages", [])), ring(r.clock)]
+             words(r.powers.morning, now), mail(r.store.doc("messages", [])), ring(r.clock), r.powers.eyes.rules()]
     return found + ([r.view] if r.view else [])
 
 

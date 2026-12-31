@@ -1,29 +1,35 @@
-# Written by tools/hot.py, not by hand: the functions that a picture waits for. They lie in the fast memory, 27.0 kB.
-# So much of a picture's time was waiting for them, on the slow chip: his face 27 %, a talk 24 %, big pictures 26 %, asleep 21 %
-# After a change of the drawing, or when build.sh misses some of them, this makes it anew: python3 tools/hot.py make <build> 27    (<build>: where simulate.sh slow has played)
+# Written by tools/hot.py, not by hand: the functions that a picture waits for. They lie in the fast memory, 30.0 kB.
+# So much of a picture's time was waiting for them, on the slow chip: his face 27 %, a talk 24 %, big pictures 26 %, a dance 27 %, asleep 24 %
+# After a change of the drawing, or when build.sh misses some of them, this makes it anew: python3 tools/hot.py make <build> 30    (<build>: where simulate.sh slow has played)
 
 [mapping:hot_boop]
 archive: libboop.a
 entries:
     boop:_ZN4boop4Boop10only_shownEP11_lv_event_t (noflash_text)
+    know:_ZNK4boop4Know10next_timerEv (noflash_text)
     life:_ZNK4boop4Life4drawERNS_5SceneEfffb (noflash_text)
     life:_ZNK4boop4Life8draw_bedERNS_5SceneEfff (noflash_text)
-    memory:lv_free_core (noflash_text)
-    pages:_ZN4boop12_GLOBAL__N_18FacePage4tickEf (noflash_text)
+    memory:lv_malloc_core (noflash_text)
     scene:_ZN4boop12_GLOBAL__N_15Sides3rowEf (noflash_text)
     scene:_ZN4boop12_GLOBAL__N_15Sides4makeINS_5Scene5ShapeEEEvRKT_PKNS_5PointEibbfii (noflash_text)
     scene:_ZN4boop12_GLOBAL__N_15SidesclEf (noflash_text)
+    scene:_ZN4boop12_GLOBAL__N_1L4fillEPtimi (noflash_text)
     scene:_ZN4boop3mixEmmf (noflash_text)
     scene:_ZN4boop5Scene3addEhmiffffPKfiPKNS_5PointEi (noflash_text)
+    scene:_ZN4boop5Scene4lineEPKNS_5PointEifmi (noflash_text)
     scene:_ZN4boop5Scene4skipEi (noflash_text)
     scene:_ZN4boop5Scene5beginEiim (noflash_text)
     scene:_ZNK4boop12_GLOBAL__N_13AnyINS0_7EyeballEEclEf (noflash_text)
+    scene:_ZNK4boop12_GLOBAL__N_15Block3rimEPtiif (noflash_text)
     scene:_ZNK4boop5Scene3runINS_12_GLOBAL__N_13CutINS2_5RoundILb0EEENS2_3AnyINS2_7EyeballEEEEEEEiRNS_7PictureERKNS0_5ShapeENS_4AreaERT_f (noflash_text)
     scene:_ZNK4boop5Scene3runINS_12_GLOBAL__N_13CutINS2_5RoundILb1EEENS2_3AnyINS2_7EyeballEEEEEEEiRNS_7PictureERKNS0_5ShapeENS_4AreaERT_f (noflash_text)
+    scene:_ZNK4boop5Scene3runINS_12_GLOBAL__N_15RoundILb0EEEEEiRNS_7PictureERKNS0_5ShapeENS_4AreaERT_f (noflash_text)
     scene:_ZNK4boop5Scene3runINS_12_GLOBAL__N_15RoundILb1EEEEEiRNS_7PictureERKNS0_5ShapeENS_4AreaERT_f (noflash_text)
     scene:_ZNK4boop5Scene3runINS_12_GLOBAL__N_15SidesEEEiRNS_7PictureERKNS0_5ShapeENS_4AreaERT_f (noflash_text)
+    scene:_ZNK4boop5Scene5blockERNS_7PictureERKNS0_5ShapeENS_4AreaE (noflash_text)
     scene:_ZNK4boop5Scene5paintERNS_7PictureENS_4AreaE (noflash_text)
     scene:_ZNK4boop5Scene7eyeballERNS_7PictureERKNS0_5ShapeERKNS0_5ReachENS_4AreaE (noflash_text)
+    sleep:_ZNK4boop5Sleep5asideEv (noflash_text)
     sleep:_ZNK4boop5Sleep5belowEv (noflash_text)
     ui:_ZN4boop4showEP9_lv_obj_tb (noflash_text)
     ui:_ZN4boop6Sketch4keepEv (noflash_text)
@@ -40,6 +46,7 @@ entries:
 [mapping:hot_freertos]
 archive: libfreertos.a
 entries:
+    queue:xQueueSemaphoreTake (noflash_text)
     tasks:pvTaskIncrementMutexHeldCount (noflash_text)
 
 [mapping:hot_gcc]
@@ -51,6 +58,7 @@ entries:
 archive: liblvgl__lvgl.a
 entries:
     lv_area:lv_area_get_height (noflash_text)
+    lv_area:lv_area_get_size (noflash_text)
     lv_area:lv_area_get_width (noflash_text)
     lv_area:lv_area_increase (noflash_text)
     lv_area:lv_area_intersect (noflash_text)
@@ -58,16 +66,16 @@ entries:
     lv_area:lv_area_is_on (noflash_text)
     lv_array:lv_array_at (noflash_text)
     lv_color:lv_color32_make (noflash_text)
-    lv_color:lv_color_black (noflash_text)
     lv_color:lv_color_format_get_bpp (noflash_text)
     lv_color:lv_color_format_get_size (noflash_text)
     lv_color:lv_color_format_has_alpha (noflash_text)
     lv_color:lv_color_to_32 (noflash_text)
-    lv_color:lv_color_white (noflash_text)
     lv_display:disp_event_cb (noflash_text)
+    lv_display:lv_display_get_horizontal_resolution (noflash_text)
     lv_display:lv_display_get_layer_sys (noflash_text)
     lv_display:lv_display_get_layer_top (noflash_text)
     lv_display:lv_display_get_screen_active (noflash_text)
+    lv_display:lv_display_get_vertical_resolution (noflash_text)
     lv_display:lv_display_is_double_buffered (noflash_text)
     lv_display:lv_display_is_invalidation_enabled (noflash_text)
     lv_display:lv_display_send_event (noflash_text)
@@ -80,6 +88,7 @@ entries:
     lv_event:lv_event_get_code (noflash_text)
     lv_event:lv_event_get_current_target (noflash_text)
     lv_event:lv_event_get_param (noflash_text)
+    lv_event:lv_event_get_target (noflash_text)
     lv_event:lv_event_get_user_data (noflash_text)
     lv_event:lv_event_pop (noflash_text)
     lv_event:lv_event_push (noflash_text)
@@ -91,6 +100,7 @@ entries:
     lv_obj:lv_obj_get_state (noflash_text)
     lv_obj:lv_obj_get_user_data (noflash_text)
     lv_obj:lv_obj_has_flag (noflash_text)
+    lv_obj_draw:lv_obj_get_ext_draw_size (noflash_text)
     lv_obj_draw:lv_obj_get_layer_type (noflash_text)
     lv_obj_event:event_send_core (noflash_text)
     lv_obj_event:lv_event_get_layer (noflash_text)
@@ -109,7 +119,7 @@ entries:
     lv_obj_tree:lv_obj_get_child_count (noflash_text)
     lv_obj_tree:lv_obj_get_display (noflash_text)
     lv_obj_tree:lv_obj_get_parent (noflash_text)
-    lv_obj_tree:lv_obj_get_screen (noflash_text)
+    lv_obj_tree:lv_obj_tree_walk (noflash_text)
     lv_os:lv_lock (noflash_text)
     lv_os:lv_unlock (noflash_text)
     lv_refr:draw_buf_flush (noflash_text)
@@ -130,7 +140,8 @@ entries:
 archive: libm.a
 entries:
     libm_a-kf_cos (noflash_text)
-    libm_a-sf_finite (noflash_text)
+    libm_a-kf_sin (noflash_text)
+    libm_a-sf_fmin (noflash_text)
     libm_a-sf_fpclassify (noflash_text)
     libm_a-sf_sin (noflash_text)
     libm_a-wf_fmod (noflash_text)

@@ -2,6 +2,7 @@
 #include "life.h"
 
 #include <cmath>
+#include <cstring>
 
 namespace boop {
 namespace {
@@ -151,6 +152,55 @@ void Life::hears()
     else quiet_ = fmaxf(0, quiet_ - 60);
 }
 
+// ---------------------------------------------------------------- what he sees
+void Life::sees(int people, float yaw, float pitch)
+{
+    if (people && naps()) wake();                                               // one eye was open, and there they are
+    if (people && !there()) look_back(), aside_ = true, gaze_in_ = 0;           // his eyes go there at once
+    people_ = people, seen_ = 0;
+    // Real eyes do not glide along with somebody. They stay, and then they jump. And whoever only breathes has not moved
+    if (fabsf(yaw - home_x_) > 1.5f || fabsf(pitch - home_y_) > 2.5f) home_x_ = hold(yaw, -42, 42), home_y_ = hold(pitch, -10, 30);
+    if (people) quiet_ = fminf(quiet_, NAP - 180);                              // he does not nap while somebody is there, and not in the first minutes after that
+}
+
+void Life::sign(const char* name)
+{
+    const auto is = [name](const char* s) { return !strcmp(name, s); };
+    const bool free = mode_ == IDLE && !petted_ && !finger_;                    // in a talk a small sign is enough: his face belongs to what he says
+    const auto hand = [this](float wave) { face.toss(wave ? WAVING : THUMB, EYE_OUT + 26, MOUTH_Y + 12, 0, 0, wave ? 1 : 1.25f, wave ? 1.9f : 1.6f); };
+    if (naps()) wake();
+    if (is("hello")) {                                                          // somebody is back: three quick blinks, and a hand
+        blink_t_ = 0, blinks_ = 3, face.kick(SIZE_L, 1.3f), face.kick(SIZE_R, 1.3f), face.kick(SHIFT_Y, -110), hand(1);
+        if (free) play({{HAPPY, 2.4f}});
+    } else if (is("wave")) { hand(1); if (free) play({{HAPPY, 2}}); }
+    else if (is("smile")) { if (free && smiled_ <= 0) smiled_ = 15, play({{HAPPY, 2.6f}}); }
+    else if (is("up")) { hand(0); if (free) play({{PROUD, 1.8f}}); }
+    else if (is("palm")) face.toss(WAVING, 0, MOUTH_Y - 26, 0, 0, 1.5f, 0.9f), face.kick(SHIFT_Y, 90);           // his own hand comes up against it
+    else if (is("fist")) face.toss(STAR, 0, MOUTH_Y - 6, 0, 0, 34, 0.7f), face.kick(SHIFT_Y, -150);
+    else if (is("heart")) { if (free) play({{LOVING, 3}}); else for (int i = -1; i <= 1; i += 2) face.toss(HEART_BIT, i * (EYE_OUT - 6), EYE_TOP + 6, i * 16.f, -36, 22); }
+    else if (is("victory")) { if (free) play({{WINKING, 1.6f}}); }
+    else if (is("rock")) { if (free) play({{COOL, 3}}); }
+    else if (is("down")) { if (free) play({{SAD, 1.8f}}); }
+}
+
+void Life::body(float yaw, float pitch, bool looks, bool covered)
+{
+    if (!body_) head_x_ = yaw, head_y_ = pitch;
+    body_ = true, to_x_ = yaw, to_y_ = pitch, looks_ = looks;
+    if (covered_ && !covered && mode_ == IDLE) play({{HAPPY, 1.4f}});           // there you are again
+    covered_ = covered;
+}
+
+void Life::glance()                                                             // at whoever is there for some seconds, then at something else, and back. Longer than three seconds is a stare, and in a talk he looks away less
+{
+    aside_ = !aside_;
+    const bool blinks = any(0, 1) < (aside_ ? 0.35f : 0.6f);
+    const float reach = mode_ == HEARING ? 0.22f : mode_ == TALKING ? 0.4f : 0.8f;
+    gaze_x_ = aside_ ? (any(0, 1) < 0.5f ? -1 : 1) * any(reach * 0.45f, reach) : 0, gaze_y_ = aside_ ? any(-0.45f, 0.4f) * reach : 0;
+    gaze_in_ = !aside_ ? any(2.6f, 4.2f) : mode_ == HEARING ? any(0.4f, 0.8f) : mode_ == TALKING ? any(0.7f, 1.5f) : any(1.4f, 3.8f);
+    if (blinks && blink_t_ < 0) blink_t_ = 0, blinks_ = 1;
+}
+
 void Life::music(Tune t)
 {
     if (t == BEAT && music_ != BEAT) toss_in_ = 0.6f, tune_ = 0;
@@ -217,14 +267,14 @@ void Life::toss_more(float seconds)                                             
 // the eyes are nearly in the middle again, as with people. A sound, a finger or his name ends it. Once a minute, because on such a way the motors in his neck run twice as long as for a glance
 void Life::look_far(float dt)
 {
-    if (mode_ != IDLE || act_n_ || petted_ || finger_ || drowsy_ > 0 || naps() || music_ || feeling_left_ > 0) { far_t_ = 0; return; }
+    if (mode_ != IDLE || act_n_ || petted_ || finger_ || drowsy_ > 0 || naps() || music_ || feeling_left_ > 0 || there()) { far_t_ = 0; return; }
     if (far_t_ > 0) {
         if ((far_t_ -= dt) <= 0) gaze_x_ = gaze_y_ = 0, gaze_in_ = any(1.5f, 3);
         return;
     }
     if ((far_in_ -= dt) > 0) return;
     const int where = pick(5);                                                  // mostly to a side
-    far_x_ = (any(0, 1) < 0.5f ? -1 : 1) * (where < 3 ? any(11, 14) : any(0, 5)), far_y_ = where < 3 ? any(-2, 4) : where == 3 ? any(7, 9) : any(-8.5f, -6.5f);
+    far_x_ = home_x_ + (any(0, 1) < 0.5f ? -1 : 1) * (where < 3 ? any(11, 14) : any(0, 5)), far_y_ = home_y_ + (where < 3 ? any(-2, 4) : where == 3 ? any(7, 9) : any(-8.5f, -6.5f));
     far_t_ = far_long_ = any(4.5f, 7), far_in_ = any(40, 80);
     if (blink_t_ < 0) blink_t_ = 0, blinks_ = 1;
 }
@@ -250,6 +300,10 @@ void Life::step(float dt)
     else if (dark_ && mode_ == IDLE && !petted_ && !finger_ && !act_n_) drowsy_ += dt;
     quiet_ = dark_ || mode_ != IDLE || petted_ || finger_ || music_ ? 0 : hold(quiet_ + dt, 0, NAP + 9);
     if (peek_ > 0) peek_ -= dt;
+    seen_ += dt, smiled_ -= smiled_ > 0 ? dt : 0;
+    if (!body_) to_x_ = home_x_, to_y_ = home_y_;                               // nobody says where the head is, so it is where it should be
+    const float turn = 12 * dt;                                                 // as fast as his neck (robot/neck.h)
+    head_x_ += hold(to_x_ - head_x_, -turn, turn), head_y_ += hold(to_y_ - head_y_, -turn, turn);
 
     before_ = shows_;
     shows_ = choose();
@@ -261,12 +315,15 @@ void Life::step(float dt)
     // looking: at the finger, at whoever talks, or just around
     const bool shut = w[OPEN_L] < 0.3f && w[OPEN_R] < 0.3f;
     look_far(dt);
-    if ((gaze_in_ -= dt) <= 0) {
+    const bool with = there() && !naps();
+    ahead_x_ = ahead_y_ = 0;
+    if ((gaze_in_ -= dt) <= 0 && with) glance();
+    else if (gaze_in_ <= 0) {
         const float reach = mode_ == HEARING ? 0.12f : mode_ == TALKING ? 0.3f : 0.75f;
         const bool home = any(0, 1) < (mode_ == IDLE ? 0.45f : 0.7f);
         const float was = gaze_x_;
         gaze_x_ = home ? 0 : any(-reach, reach), gaze_y_ = home ? 0 : any(-reach, reach) * 0.6f;
-        gaze_in_ = naps() ? any(25, 70) : mode_ == IDLE ? any(1.1f, 4.2f) : any(0.8f, 2.4f);
+        gaze_in_ = naps() ? (looks_ || people_ ? any(12, 30) : any(25, 70)) : mode_ == IDLE ? any(1.1f, 4.2f) : any(0.8f, 2.4f);
         if (naps()) peek_ = 1.4f;                                               // now and then one eye looks whether everything is all right
         if (fabsf(gaze_x_ - was) > 0.5f && any(0, 1) < 0.5f && blink_t_ < 0) blink_t_ = 0, blinks_ = 1;       // eyes blink when they jump
     }
@@ -277,8 +334,14 @@ void Life::step(float dt)
         if (shows_ == NEUTRAL) w[SMILE] += 0.25f, w[BLUSH] += 0.15f;
     } else if (far_t_ > 0) {
         const float ahead = far_long_ - far_t_ < 1.6f ? 0.065f : 0.025f;         // the head is under way, or there
-        w[LOOK_X] += far_x_ * ahead, w[LOOK_Y] -= far_y_ * ahead * 1.6f;
-    } else if (shows_ != THINKING && shows_ != EMBARRASSED) w[LOOK_X] += gaze_x_, w[LOOK_Y] += gaze_y_;
+        w[LOOK_X] += (far_x_ - home_x_) * ahead, w[LOOK_Y] -= (far_y_ - home_y_) * ahead * 1.6f;
+    } else if (shows_ != THINKING && shows_ != EMBARRASSED) {
+        // His eyes are at home where somebody is. As long as his head is on its way there they are ahead of it, and when it arrives they are in the middle again
+        const float x = hold((home_x_ - head_x_) / 24, -0.95f, 0.95f), y = hold((head_y_ - home_y_) / 18, -0.95f, 0.95f);
+        w[LOOK_X] = hold(w[LOOK_X] + gaze_x_ + x, -1.1f, 1.1f), w[LOOK_Y] = hold(w[LOOK_Y] + gaze_y_ + y, -1.1f, 1.1f);
+        ahead_x_ = x + (with && mode_ == IDLE ? gaze_x_ : 0), ahead_y_ = y + (with && mode_ == IDLE ? gaze_y_ : 0);
+    }
+    if (covered_ && mode_ == IDLE && shows_ != ASLEEP) w[OPEN_L] = w[OPEN_R] = 0.05f, w[BEND_L] = w[BEND_R] = 0.7f, w[SMILE] = fmaxf(w[SMILE], 0.9f);           // a hand is on his eyes
     if (peek_ > 0 && shows_ == RELAXED) w[OPEN_R] = 0.6f, w[TOP_R] = 0.3f, w[BEND_R] = 0;
     if (shows_ == OUCH) w[hurt_] = 0.05f, w[TOP_L + hurt_] = 0;                 // the poked eye stays shut for a moment
     if (shows_ == WOOZY) w[SHIFT_X] = sinf(time_ * 5) * 7, w[ROLL] = sinf(time_ * 3.4f) * 0.07f;
@@ -414,10 +477,10 @@ static void lean(Feeling f, float& yaw, float& pitch)
 
 void Life::head(float& yaw, float& pitch) const                                 // from where the face wants to be: on its way there it bounces, and a neck should not
 {
-    if (naps()) { yaw = 0, pitch = -5; return; }
-    yaw = face.want[LOOK_X] * 9 + face.want[SHIFT_X] * 0.4f;
+    if (naps()) { yaw = home_x_, pitch = home_y_ - 5; return; }
+    yaw = home_x_ + (face.want[LOOK_X] - ahead_x_) * 9 + face.want[SHIFT_X] * 0.4f;              // when somebody is there only his eyes wander, and his head stays with them
     const bool shakes = shows_ == LAUGHING || shows_ == FUNNY;                  // with laughter, three times a second: that is too quick for a neck
-    pitch = -face.want[LOOK_Y] * 5 - (shakes ? 0 : face.want[SHIFT_Y] * 0.5f) + (shows_ == ASLEEP ? -9 : 0);
+    pitch = home_y_ - (face.want[LOOK_Y] - ahead_y_) * 5 - (shakes ? 0 : face.want[SHIFT_Y] * 0.5f) + (shows_ == ASLEEP ? -9 : 0);
     if (!act_n_ && (mode_ == THINKS || mode_ == TALKING)) lean(shows_, yaw, pitch);
     if (nod_t_ > 0) pitch -= nod_;
     if (far_t_ > 0) yaw = far_x_, pitch = far_y_;

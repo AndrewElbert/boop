@@ -1,8 +1,8 @@
-"""dance.py - Boop dances to a song from Spotify: two dances that people made up on TikTok, as well as somebody can do them who has a neck, twelve lights and a screen.
+"""dance.py - Boop dances to a song from Spotify: three dances that people made up and everybody copied, as well as somebody can do them who has a neck, twelve lights and a screen.
 
   d = Dancer(room, nerve)                  remote.py tells it how to reach Boop's screens: d.show, d.screens
   d.which("the renegade")                  -> its entry in content/dances.json, or None
-  d.trouble()                              -> why there can be no dance right now, or ""
+  d.trouble(entry)                         -> why there can be no dance right now, or not this one, or ""
   d.slowly()                               -> a sentence for people when the song can't come at once, or ""
   await d.perform(entry)                   -> what went wrong, or "". He finishes his sentence, the song begins a few seconds before the steps, and at the end it goes away softly.
                                               What was on before goes on
@@ -37,6 +37,7 @@ class Dancer:
         self.room, self.nerve, self.spotify = room, nerve, room.spotify
         self.show, self.screens = lambda message: None, lambda: ["nobody has said yet"]
         self.now = None                             # the entry of the dance that is on
+        self.able = True                            # his own program knows all of them. An older one knows only the first two (remote.py)
         self.ended, self.free = asyncio.Event(), asyncio.Event()                     # somebody wants him to stop; all is as it was, also the music from before
         self.free.set()
         self.on_stage = self.instead = False        # from his first pose until all is as it was; the music from before shall not come back
@@ -44,21 +45,26 @@ class Dancer:
 
     @staticmethod
     def which(said):
-        """Which of the two do they mean? None: another one, or nobody said it."""
-        names = {name: d for d in DANCES for name in [d["name"].lower(), *d["also"]]}
+        """Which of the three do they mean? None: another one, or nobody said it."""
+        names, calls = {name: d for d in DANCES for name in [d["name"].lower(), *d["also"]]}, {call: d for d in DANCES for call in d.get("calls", [])}
         said = " ".join(w for w in str(said).lower().replace(",", " ").split() if w not in ("the", "a", "dance", "tiktok", "please", "do", "to", "from", "on"))
-        return names.get(closest(said, names, 0.7) if said else None)
+        return names.get(closest(said, names, 0.7)) or calls.get(closest(said, calls, 0.7)) if said else None          # "hit em with the renegade" means the renegade
 
     @property
     def busy(self):
         return not self.free.is_set()
 
-    def trouble(self):
+    def knows(self, d):
+        return self.able or d["id"] != "crank"
+
+    def trouble(self, d=None):
         """A text for the robot. The phone page takes it, too."""
         if self.busy:
             return "You are dancing already."
         if not self.screens():
             return "You can't dance now, because your screen has no line to the laptop."
+        if d and not self.knows(d):
+            return "That dance comes with the next program for the robot, and that one is not on it yet."
         hint = self.spotify.hint()
         return "You need the song from Spotify for that. %s" % hint if hint else ""
 

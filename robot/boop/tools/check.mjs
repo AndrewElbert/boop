@@ -9,7 +9,7 @@ import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const here = dirname(fileURLToPath(import.meta.url)), PARTS = ["nap", "sleep", "limits", "everyday", "weekend", "hands", "words", "music", "robot", "head", "dance"];
+const here = dirname(fileURLToPath(import.meta.url)), PARTS = ["nap", "sleep", "limits", "everyday", "weekend", "hands", "words", "music", "robot", "head", "eyes", "drawing", "dance"];
 const asked = process.argv.slice(2), files = asked.filter(w => w.endsWith(".json")), chosen = PARTS.filter(p => asked.includes(p));
 const strange = asked.filter(w => w !== "--all" && !files.includes(w) && !PARTS.includes(w));
 if (strange.length) console.log(`There is no part "${strange[0]}". The parts: ${PARTS.join(", ")}`), process.exit(2);

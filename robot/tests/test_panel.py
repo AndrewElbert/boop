@@ -60,7 +60,7 @@ check("each tool has its screen", [P("trains", {}), P("weather", {}), P("lists",
 check("the restaurant has a screen of its own, also when they ask for it by its name", [P("events", {"what": w}, "Mama Lin's") for w in ("where should we eat?", "the must-try restaurant", "how do we get to Mama Lin's?", "a food festival", None)] == ["Food", "Food", "Food", "Weekend", "Weekend"],
       [P("events", {"what": w}, "Mama Lin's") for w in ("where should we eat?", "the must-try restaurant", "how do we get to Mama Lin's?", "a food festival", None)])
 screens = re.findall(r'\{"(\w+)", ICON_', (ROOT / "boop/src/pages.cpp").read_text("utf-8"))
-check("every screen that the brain opens is there, and the preview knows them in the same order", {*panel.PAGE_OF.values(), "Food", "Timers", "Today"} <= set(screens) and screens == [*re.findall(r'"(\w+)"', re.search(r"PAGES = \[(.*?)\]", (ROOT / "boop/web/boop.js").read_text("utf-8"))[1]), "Dance"], screens)      # the stage comes last: no finger finds it
+check("every screen that the brain opens is there, and the preview knows them in the same order", {*panel.PAGE_OF.values(), "Food", "Timers", "Today"} <= set(screens) and screens == [*re.findall(r'"(\w+)"', re.search(r"PAGES = \[(.*?)\]", (ROOT / "boop/web/boop.js").read_text("utf-8"))[1]), "Dance", "Drawing"], screens)      # the stage and his paper come last: no finger finds them
 check("the first swipe leads to the words for the day", screens[:2] == ["Face", "Words"] and "Glance" not in screens, screens)
 check("a timer and a reminder have different screens", [P("remind", {"kind": "timer", "when": "5 minutes"}), P("remind", {"kind": "reminder", "when": "tomorrow at 9"}), P("remind", {"when": "in 10 minutes"}), P("remind", None)] == ["Timers", "Today", "Timers", "Today"],
       [P("remind", {"kind": "timer", "when": "5 minutes"}), P("remind", {"kind": "reminder", "when": "tomorrow at 9"}), P("remind", {"when": "in 10 minutes"}), P("remind", None)])
@@ -100,8 +100,8 @@ check("no text is longer than its place on the screen", all(len(str(r[k]).encode
 known = set(re.findall(r"async def do_(\w+)", (ROOT / "remote.py").read_text("utf-8")))
 asked = set(re.findall(r'"do\\?": ?\\?"(\w+)', "".join(f.read_text("utf-8") for f in (ROOT / "boop/src").glob("*.cpp"))))
 check("the brain knows every button on Boop's screen", len(asked) > 6 and asked <= known, (asked, asked - known))
-topics = set(re.findall(r'is\("(\w+)"\)', (ROOT / "boop/src/read.cpp").read_text("utf-8")))
-sends = set(re.findall(r'"t": "(\w+)"', (ROOT / "panel.py").read_text("utf-8") + (ROOT / "remote.py").read_text("utf-8")))
+topics = set(re.findall(r'(?:is\(|!strcmp\(t, )"(\w+)"\)', (ROOT / "boop/src/read.cpp").read_text("utf-8")))                    # the second way is for what has to do with his camera
+sends = set(re.findall(r'"t": "(\w+)"', "".join((ROOT / f).read_text("utf-8") for f in ("panel.py", "remote.py", "eyes.py"))))
 check("Boop's screen knows every message of the brain", len(sends) > 10 and sends <= topics, sends - topics)
 
 # ---------------------------------------------------------------- what it dreams on its screen it can tell in the morning

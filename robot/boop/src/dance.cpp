@@ -9,6 +9,12 @@ namespace boop {
 namespace {
 
 // ---------------------------------------------------------------- from one pose to the next
+struct Bass {                                                                   // what hits in the song: one bit for every half count, eight counts in a round. After eight rounds it begins again
+    uint16_t round[8];
+    float rings;                                                                // so many counts later nothing of it is left
+};
+constexpr uint16_t hits(std::initializer_list<float> counts) { unsigned all = 0; for (const float c : counts) all |= 1u << int((c - 1) * 2); return uint16_t(all); }
+constexpr Bass always(std::initializer_list<float> counts) { const uint16_t r = hits(counts); return {{r, r, r, r, r, r, r, r}, 1}; }
 struct Steps {
     const char* credit;
     float beat;                                                                 // seconds from one count to the next
@@ -17,25 +23,27 @@ struct Steps {
     float ends;                                                                 // the last pose is held until this count
     float knees;                                                                // so deep he goes into his knees with every beat
     float swing;                                                                // so much he swings from side to side before the first pose
-    uint16_t bass;                                                              // when it hits: one bit for every half count, and after eight counts it begins again
+    Bass bass;
     Ink glove, cap;                                                             // cap: 0 is none
 };
-template <int N, int M> constexpr Steps steps(const char* credit, float bpm, const Key (&k)[N], const Part (&p)[M], float ends, float knees, float swing, uint16_t bass, Ink glove, Ink cap)
+template <int N, int M> constexpr Steps steps(const char* credit, float bpm, const Key (&k)[N], const Part (&p)[M], float ends, float knees, float swing, Bass bass, Ink glove, Ink cap)
 {
     return {credit, 60 / bpm, k, N, p, M, ends, knees, swing, bass, glove, cap};
 }
 constexpr Steps STEPS[DANCES - 1] = {
-    steps("Renegade   dc: Jalaiah Harmon", 149, RENEGADE_KEYS, RENEGADE_PARTS, 40, 1.6f, 1, 0b0000010000000001, 0xFF5C8A, 0),                // the bass: 1 and 6. It also hits on 4 and 5, but softer, and that many flashes are not good for everybody
-    steps("Corvette Corvette   dc: @yvnggprince", 141, CORVETTE_KEYS, CORVETTE_PARTS, 38, 2, 0.15f, 0b0100100101001001, 0xFFC233, 0xE23B3B),      // 1, 2.5, 4
+    steps("Renegade   dc: Jalaiah Harmon", 149, RENEGADE_KEYS, RENEGADE_PARTS, 40, 1.6f, 1, always({1, 6}), 0xFF5C8A, 0),                    // the bass also hits on 4 and 5, but softer, and that many flashes are not good for everybody
+    steps("Corvette Corvette   dc: @yvnggprince", 141, CORVETTE_KEYS, CORVETTE_PARTS, 38, 2, 0.15f, always({1, 2.5f, 4, 5, 6.5f, 8}), 0xFFC233, 0xE23B3B),
+    steps("Crank That   dc: Soulja Boy", 140, CRANK_KEYS.k, CRANK_PARTS, 68.5f, 2, 0,
+        {{hits({3, 5}), hits({1.5f, 3, 6, 8}), hits({1.5f, 3, 6, 8}), hits({3, 6, 8}), hits({1.5f, 3, 5}), hits({1, 5}), hits({1, 3, 5}), hits({1, 5})}, 1.6f}, 0xF2503F, 0),       // the bass goes away in the second half. Then it is the finger snap on 1 and 5 that one hears
 };
-const Steps& of(Dance d) { return STEPS[d == CORVETTE ? CORVETTE - 1 : RENEGADE - 1]; }
+const Steps& of(Dance d) { return STEPS[d > NO_DANCE && d < DANCES ? d - 1 : 0]; }
 float count_at(const Steps& s, float t) { return 1 + t / s.beat; }              // the first count is 1
 
 struct Pose {
     Hand a, b;
     Stand stand;
     Feet feet;
-    float yaw = 0, pitch = 0, mouth = 0, lift_a = 0, lift_b = 0;
+    float yaw = 0, pitch = 0, mouth = 0, lift_a = 0, lift_b = 0, air = 0;       // air: all of him is so high above the floor
     Eyes eyes = OPEN_EYES;
     int extra = PLAIN;
 };
@@ -48,29 +56,37 @@ void blend(Hand& h, const Hand& to, float u, float raw)
     if (raw > 0.4f) h.glove = to.glove, h.behind = to.behind;
 }
 
+int come(const Steps& s, float count)                                           // the last pose whose count has come. Half of the list, half of that ...: a pose that he does not need costs a look into the slow flash
+{
+    int i = 0;
+    for (int far = s.n; far - i > 1;) { const int m = (i + far) / 2; (s.keys[m].at <= count ? i : far) = m; }
+    return i;
+}
 float begins(const Key& k) { return k.at - k.takes * (k.way == HIT ? 0.6f : 1); }                            // a hit is there on its count, and what comes after it is only the swing back
 
 Pose pose_at(const Steps& s, float count)
 {
     const Key* const k = s.keys;
-    int i = 0;
+    int i = come(s, count) - 3;
+    if (i < 0) i = 0;
     while (i + 1 < s.n && count >= begins(k[i + 1]) + k[i + 1].takes) i++;      // the last pose that he has reached
-    Pose p{k[i].a, k[i].b, k[i].stand, k[i].feet, k[i].yaw, k[i].pitch, k[i].mouth, 0, 0, k[i].eyes, k[i].extra};
+    Pose p{k[i].a, k[i].b, k[i].stand, k[i].feet, k[i].yaw, k[i].pitch, k[i].mouth, 0, 0, 0, k[i].eyes, k[i].extra};
     if (k[i].shakes) {                                                          // it ends with the way to the next pose
         const float on = ease((count - k[i].at) * 5) * (i + 1 < s.n ? 1 - ease((count - begins(k[i + 1])) * 5) : 1), w = (count - k[i].at) * k[i].shakes * 2 * PI;
         p.b.x += on * k[i].shake_x * cosf(w), p.b.y += on * k[i].shake_y * sinf(w);
-        if (!(k[i].extra & DICE)) p.a.x -= on * k[i].shake_x * cosf(w), p.a.y -= on * k[i].shake_y * sinf(w);        // both hands: he rubs them
+        if (!(k[i].extra & DICE)) p.a.x -= on * k[i].shake_x * cosf(w), p.a.y -= on * k[i].shake_y * sinf(w);             // both hands: he rubs them
     }
     for (i++; i < s.n && count > begins(k[i]); i++) {
         const Key& to = k[i];
-        const float raw = hold((count - begins(to)) / to.takes, 0, 1), u = to.way == HIT ? snap(raw) : ease(raw), v = hold(u, 0, 1);
+        const float raw = hold((count - begins(to)) / to.takes, 0, 1), u = to.feet.jump > 0 ? raw : to.way == HIT ? snap(raw) : ease(raw), v = hold(u, 0, 1);                       // in the air nobody gets faster or slower
         blend(p.a, to.a, u, raw), blend(p.b, to.b, u, raw);
         Stand& o = p.stand;
         o.x = mixed(o.x, to.stand.x, u), o.down = mixed(o.down, to.stand.down, u), o.lean = mixed(o.lean, to.stand.lean, u), o.tilt = mixed(o.tilt, to.stand.tilt, u), o.turn = mixed(o.turn, to.stand.turn, v), o.bow = mixed(o.bow, to.stand.bow, u);
         const float step_a = to.feet.a - p.feet.a, step_b = to.feet.b - p.feet.b;
-        if (fabsf(step_a) > 1) p.lift_a = 5 * hop(raw);
-        if (fabsf(step_b) > 1) p.lift_b = 5 * hop(raw);
-        p.feet.a += step_a * ease(raw), p.feet.b += step_b * ease(raw), p.feet.up = mixed(p.feet.up, to.feet.up, ease(raw));
+        if (fabsf(step_a) > 1) p.lift_a = fmaxf(p.lift_a, 5 * hop(raw));         // the step before may not be over yet: that foot stays up
+        if (fabsf(step_b) > 1) p.lift_b = fmaxf(p.lift_b, 5 * hop(raw));
+        p.feet.a += step_a * ease(raw), p.feet.b += step_b * ease(raw), p.feet.up = mixed(p.feet.up, to.feet.up, ease(raw)), p.feet.up_a = mixed(p.feet.up_a, to.feet.up_a, ease(raw)), p.feet.front = to.feet.front;
+        if (to.feet.jump > 0) p.air = to.feet.jump * hop(raw), p.lift_a = p.lift_b = p.air * 0.3f;                     // in the air his knees come up a little
         p.yaw = mixed(p.yaw, to.yaw, v), p.pitch = mixed(p.pitch, to.pitch, v), p.mouth = mixed(p.mouth, to.mouth, v);
         if (raw > 0.3f) p.eyes = to.eyes, p.extra = to.extra;
     }
@@ -78,12 +94,19 @@ Pose pose_at(const Steps& s, float count)
 }
 
 const Part& part_at(const Steps& s, float count) { int i = 0; while (i + 1 < s.m && s.parts[i + 1].at <= count) i++; return s.parts[i]; }
-float bounce(float count) { return 1 - fabsf(sinf((count - 0.2f) * PI)); }      // he drops onto every beat, and is lowest just after it. Between two he is tall
-float thump(const Steps& s, float count)                                        // 1 when the bass hits, and one count later nothing of it is left
+float beats(const Steps& s, float count)                                        // so much the beat moves him right now. Where a new part of the song begins it changes softly
 {
-    const float half = (count - 1) * 2, on = floorf(half);
-    const auto hits = [&](int back) { return s.bass >> ((int(on) - back) & 15) & 1; };
-    return part_at(s, count).bounce * (hits(0) ? 1 - (half - on) / 2 : hits(1) ? 0.5f - (half - on) / 2 : 0);
+    const Part* now = &part_at(s, count);
+    return now == s.parts ? now->bounce : mixed(now[-1].bounce, now->bounce, ease((count - now->at) * 4));
+}
+float bounce(float count) { return 1 - fabsf(sinf((count - 0.2f) * PI)); }      // he drops onto every beat, and is lowest just after it. Between two he is tall
+float thump(const Steps& s, float count)                                        // 1 when the bass hits, and then less and less until it has rung out. While a call climbs in the song it grows
+{
+    const Part& now = part_at(s, count);
+    const float half = (count - 1) * 2, up = count < now.at + now.climbs ? (count - now.at) / now.climbs : 0;
+    float hit = 0;
+    for (int i = int(floorf(half)), n = 0; n < 4 && hit == 0; n++, i--) if (s.bass.round[i >> 4 & 7] >> (i & 15) & 1) hit = hold(1 - (half - i) / 2 / s.bass.rings, 0, 1);
+    return fmaxf(now.bounce * hit, up * up * 0.8f);
 }
 float waiting(const Steps& s, float count) { const float from = begins(s.keys[1]); return 1 - ease(part(count, from - 1, from)); }       // 1 as long as the first pose has not begun
 float swing(const Steps& s, float count) { return s.swing * waiting(s, count) * sinf(count * PI / 2); }                                              // and until then he goes from one foot to the other
@@ -93,18 +116,18 @@ Pose moment(const Steps& s, float count)
     Pose p = pose_at(s, count);
     const float w = swing(s, count);
     p.stand.x += 7 * w, p.stand.lean -= 5 * w, p.stand.tilt -= 4 * w, p.a.x += 7 * w, p.b.x += 7 * w, p.a.y -= 5 * w, p.b.y += 5 * w, p.yaw += 8 * w;
-    p.stand.down += s.knees * part_at(s, count).bounce * bounce(count);
+    p.stand.down += s.knees * beats(s, count) * bounce(count);
     return p;
 }
 
 const Key* latest(const Steps& s, float count, int extra, float lasts)          // the last pose with something extra, as long as one can see it
 {
-    for (int i = s.n - 1; i >= 0; i--) if (count >= s.keys[i].at && s.keys[i].extra & extra) return count - s.keys[i].at < lasts ? &s.keys[i] : nullptr;
+    for (int i = come(s, count); i >= 0 && count >= s.keys[i].at && count - s.keys[i].at < lasts; i--) if (s.keys[i].extra & extra) return &s.keys[i];
     return nullptr;
 }
 
 // ---------------------------------------------------------------- the dancer
-constexpr Ink BODY = 0xE4EAF9, EDGE = 0x5F6B99, LEG = 0xAFBADB, FRAME = 0x1B2036, INK = 0x232845, SPARK = 0xFFE27A;
+constexpr Ink BODY = 0xE4EAF9, EDGE = 0x5F6B99, LEG = 0xAFBADB, FRAME = 0x1B2036, INK = 0x232845, SPARK = 0xFFE27A, CLOTH = 0xE8364A;
 constexpr float ARM = 19, LEGS = 13.2f, FLOOR = 30, NECK = -27, SHOULDER_X = 15.5f, SHOULDER_Y = -21;
 
 Point joint(Point from, Point to, float bone, float bend)                       // the elbow or the knee between two ends, for two bones of the same length. bend: how much of it, and to which side
@@ -135,8 +158,15 @@ void arm(const Stage& c, const Hand& h, float side, float turn, Ink glove)      
     }
 }
 
-void eye(const Stage& c, Eyes kind, float x, float y, float wide, float lx, float ly)        // 4 shapes
+void eye(const Stage& c, Eyes kind, float face, float x, float y, float wide, float lx, float ly)        // 4 shapes. face: where its middle is
 {
+    if (kind == SHADES) {                                                       // glasses with his name on them: BO on one side, OP on the other
+        const float b = x < face ? 1 : -1, l = x - b * 3.6f * wide, k = wide;
+        c.box(x, y - 0.5f, 22.5f * k, 16.5f, 6, WHITE), c.box(x, y - 0.5f, 18.5f * k, 12.5f, 4, 0x2B3150), c.s.ring(x + b * 3.8f * k, y - 0.4f, 2.7f * k, 1.7f, 0, 1, WHITE);
+        if (b > 0) c.line({{l - 2.4f * k, y + 3}, {l - 2.4f * k, y - 4}, {l + 1.9f * k, y - 2.6f}, {l - 2 * k, y - 0.7f}, {l + 2.4f * k, y + 1.3f}, {l - 2.4f * k, y + 3}}, 1.6f, WHITE);
+        else c.line({{l - 1.8f * k, y + 3}, {l - 1.8f * k, y - 4}, {l + 2.4f * k, y - 2.3f}, {l - 1.6f * k, y - 0.3f}}, 1.6f, WHITE);
+        return;
+    }
     switch (kind) {
         case HAPPY_EYES: c.line({{x - 5.5f * wide, y + 2.6f}, {x, y - 3}, {x + 5.5f * wide, y + 2.6f}}, 3.6f, INK), c.s.skip(3); break;
         case SHUT_EYES: c.line({{x - 5.8f * wide, y - 1}, {x, y + 2.6f}, {x + 5.8f * wide, y - 1}}, 3.2f, INK), c.s.skip(3); break;
@@ -161,14 +191,23 @@ void die(const Stage& c, float x, float y, float turn)                          
     for (int i = -1; i <= 1; i++) c.oval((cs - sn) * i * 2.8f, (sn + cs) * i * 2.8f, 2.6f, 2.6f, INK);
 }
 
+void cape(const Stage& c, float lean, float count)                              // 1 shape: the wind takes it as he leans forward, and it flies behind him in waves
+{
+    const float way = lean < 0 ? -1 : 1, far = hold((fabsf(lean) - 6) / 24, 0.15f, 1), t = count * 2.2f * PI;
+    const auto at = [&](float x, float y, float late) { return Point{way * x * far, -25 + (y + 3.5f * sinf(t - late) * (late > 0)) * far}; };
+    c.shape({at(3, 0, 0), at(-16, 0, 0), at(-34, 4, 1.2f), at(-54, 11, 2.6f), at(-47, 24, 2.9f), at(-50, 38, 3.2f), at(-26, 31, 1.6f), at(-6, 22, 0)}, 2.5f, CLOTH);
+}
+
 void dancer(const Stage& c, const Steps& k, const Pose& p, float count, Ink lamps)
 {
     const Stand& s = p.stand;
     const float lean = s.lean * PI / 180, tilt = s.tilt * PI / 180 + lean * 0.6f, side = fabsf(s.turn);
     const Ink glove = k.glove;
+    c.at(s.x, s.down, 1, lean);
+    if (p.extra & CAPE) cape(c, s.lean, count); else c.s.skip(1);
     c.at(0, 0);
-    for (int i = -1; i <= 1; i += 2) {                                          // legs: the feet stay where they are, whatever the hips do. If he stands sideways both knees go forward
-        const Point hip = {s.x + i * (8.f - 4 * side), s.down + 5}, foot = {i < 0 ? p.feet.a : p.feet.b, FLOOR - (i < 0 ? p.lift_a : p.lift_b + p.feet.up)}, knee = joint(hip, foot, LEGS, mixed(i * -0.9f, s.turn * -0.9f, side));
+    for (int i = -p.feet.front, n = 0; n < 2; n++, i = -i) {                    // legs: the feet stay where they are, whatever the hips do. If he stands sideways both knees go forward
+        const Point hip = {s.x + i * (8.f - 4 * side), s.down + 5}, foot = {i < 0 ? p.feet.a : p.feet.b, FLOOR - (i < 0 ? p.lift_a + p.feet.up_a : p.lift_b + p.feet.up)}, knee = joint(hip, foot, LEGS, mixed(i * -0.9f, s.turn * -0.9f, side));
         c.line({hip, knee, {foot.x, foot.y - 2}}, 9, LEG), c.box(foot.x + mixed(i * 2.f, s.turn * 4, side), foot.y, 15, 8, 4, k.cap ? k.cap : glove);
     }
     c.at(s.x, s.down, 1, lean);
@@ -183,8 +222,8 @@ void dancer(const Stage& c, const Steps& k, const Pose& p, float count, Ink lamp
     const float f = hold(p.yaw / 26, -1, 1), up = p.pitch * -0.35f, y = -21;
     c.box(-f * 3.5f, y, 59, 46, 15, 0xB3BEDD), c.box(f * 1.5f, y, 59 - fabsf(f) * 4, 46, 15, WHITE), c.box(f * 3, y, 51 - fabsf(f) * 5, 38, 11.5f, FRAME), c.box(f * 3, y, 47 - fabsf(f) * 5, 34, 9.5f, DAY.back);
     c.oval(f * 6.5f - 17, y + 8 + up, 8 - f * 1.5f, 5, 0xFFA6B4), c.oval(f * 6.5f + 17, y + 8 + up, 8 + f * 1.5f, 5, 0xFFA6B4);
-    for (int i = -1; i <= 1; i += 2) eye(c, p.eyes != WINK ? p.eyes : i < 0 ? OPEN_EYES : HAPPY_EYES, f * 6 + i * 10.8f, y - 3 + up, 1 - (i * f < 0 ? 0 : fabsf(f) * 0.22f), f * 2.2f, up * 0.4f);
-    if (p.eyes == SUNGLASSES) c.line({{f * 6 - 21, y - 7 + up}, {f * 6 + 21, y - 7 + up}}, 3, DARK); else c.s.skip(1);
+    for (int i = -1; i <= 1; i += 2) eye(c, p.eyes != WINK ? p.eyes : i < 0 ? OPEN_EYES : HAPPY_EYES, f * 6, f * 6 + i * 10.8f, y - 3 + up, 1 - (i * f < 0 ? 0 : fabsf(f) * 0.22f), f * 2.2f, up * 0.4f);
+    if (p.eyes == SUNGLASSES || p.eyes == SHADES) c.line({{f * 6 - 21, y - 7 + up}, {f * 6 + 21, y - 7 + up}}, 3, p.eyes == SHADES ? WHITE : DARK); else c.s.skip(1);
     if (p.mouth > 0.06f) c.oval(f * 6.5f, y + 10.5f + up, 6 + 3 * p.mouth, 2 + 8 * p.mouth, 0xB92E52); else c.line({{f * 6.5f - 3.6f, y + 9 + up}, {f * 6.5f, y + 11.4f + up}, {f * 6.5f + 3.6f, y + 9 + up}}, 2.5f, INK);
     if (k.cap) c.box(f * 2, -45, 47, 19, 9.5f, k.cap), c.oval(f * 2, -54, 6, 4.5f, mix(k.cap, DARK, 0.35f)), c.box(f * 7, -38 + up * 0.6f, 57 - fabsf(f) * 6, 7.5f, 3.7f, mix(k.cap, DARK, 0.4f)); else c.s.skip(3);
 
@@ -228,7 +267,7 @@ void stage(const Stage& c, const Part& now, const Pose& p, float count)         
 }
 }  // namespace
 
-Dance dance_named(const char* name) { return !strcmp(name, "renegade") ? RENEGADE : !strcmp(name, "corvette") ? CORVETTE : NO_DANCE; }
+Dance dance_named(const char* name) { return !strcmp(name, "renegade") ? RENEGADE : !strcmp(name, "corvette") ? CORVETTE : !strcmp(name, "crank") ? CRANK : NO_DANCE; }
 const char* dance_credit(Dance d) { return of(d).credit; }
 float dance_ends(Dance d) { return (of(d).ends - 1) * of(d).beat; }
 Ink dance_ink(Dance d, float t) { return part_at(of(d), count_at(of(d), t)).stage; }
@@ -240,7 +279,7 @@ void draw_dance(Scene& s, Dance d, float t)
     const Stage c{s, 160, 151, 1.78f};
     const Part& now = part_at(k, count);
     const Pose p = moment(k, count);
-    stage(c, now, p, count), dancer(c, k, p, count, now.light);
+    stage(c, now, p, count), dancer({s, c.x, c.y - p.air * c.k, c.k}, k, p, count, now.light);
 }
 
 // His motors move like springs: a quarter of a second after an order the head has done four fifths of the way. So it gets its order that much before the count.
@@ -249,8 +288,7 @@ Stance dance_stance(Dance d, float t)
 {
     const Steps& k = of(d);
     const float count = count_at(k, t), soon = count_at(k, t + 0.25f);
-    const Key* to = k.keys;
-    for (int i = 1; i < k.n && k.keys[i].at <= soon; i++) to = &k.keys[i];
+    const Key* const to = &k.keys[come(k, soon)];
     Stance s;
     s.yaw = to->yaw + (sinf(soon * PI / 2) < 0 ? -8 : 8) * k.swing * waiting(k, soon), s.pitch = hold(to->pitch + part_at(k, soon).bounce * (soon - floorf(soon) < 0.5f ? -2 : 1), -8, 14);          // and a small nod with every beat, where the body bounces, too
     const Pose p = moment(k, count);

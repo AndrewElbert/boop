@@ -150,18 +150,18 @@ Outside of it: `~/homelab/secrets/mcp-endpoint.txt` (the access point), `calenda
 
 The head, the face and the lights can only be moved while the robot's app DANCE is open, and then it hears nobody. `director.py` waits for that, `stage.py` sends, `shows.py` is the live control from the phone page and the voice with a moving mouth.
 The ten shows are gone since 2026-12-30: the owner took them out. Whoever asks for one gets a friendly no: the tool `fun` and `app/character.txt` say it.
-The two dances have nothing to do with this stage, see the next chapter.
+His three dances have nothing to do with this stage, see the next chapter.
 
 - With `stage.FakeStage()` all of it runs without a robot.
 - Python started from a terminal or by an agent may not use Bluetooth: macOS ends it at once. Always start it through `Beep Robot.app` (see the top of `app/make_app.sh`).
 - Bluetooth is allowed since the brain runs with the stage (its log says "Bluetooth is ready"). Every new build of the app would make macOS ask again: leave `app/launcher.swift` alone if you can.
 
-## Two dances
+## His dances
 
 "Dance the Renegade": Boop's own program dances, with his screen, his head and his lights, and the song comes from the Spotify app. Who does what:
 
 - **The steps** are in `boop/src/steps.h`, each one with its count in the music ([../boop/README.md](../boop/README.md), "He dances").
-- **The song** and the second at which the steps begin: `content/dances.json`.
+- **The song** and the second at which the steps begin: `content/dances.json`. `calls` there are words that mean this dance without its name: "Hit em with it!" is Crank That.
 - **The time:** `dance.py` lets him finish his sentence, starts the song about five seconds before the steps, and then tells his screen again and again where the song is:
   `{"t": "dance", "name": "renegade", "at": 3.21}`, seconds after the first count. Earlier than -15 means: go on stage, the song is not there yet. An empty name ends it. His screen has a clock of its own and follows softly.
   A message can come late but never early: so one that says "you are early" counts only when four in a row say it, or two when it is more than 0.3 seconds.
@@ -171,6 +171,12 @@ The two dances have nothing to do with this stage, see the next chapter.
 - **It ends** with the last pose, with a finger, with his name, when something rings, when somebody stops the music, or with the button on the phone page. Then the song goes away softly, and what was on before goes on where it was.
   Somebody presses "pause" or wishes for something else (`leave()` in `dance.py`), or the next song begins in the Spotify app: then nothing from before comes back.
 - While he dances he gets no other news (`_waits()` in `remote.py`).
+
+## "Stop!" "Quiet." "Bye."
+
+The cloud answers everything with a speech, also a goodbye. So these words don't wait for it. `enough.py` says whether somebody wants him to be quiet ("stop") or says goodbye ("bye"), and only when they say nothing else: "stop the music" and "I'm leaving, bye" are wishes like any other.
+`_enough()` in `remote.py` hears every sentence that the cloud has understood. The cloud says that he speaks before his first word is here, and in that moment he gets the same message as for an open hand: silent, and the talk is over. "Stop" also ends what rings, or else what plays. "Bye" lets the music play.
+A new way to say it: one line in `enough.py`, and one phrase in `tests/test_enough.py`, where the sentences stand, too, that must not silence him.
 
 ## Tests
 
@@ -194,7 +200,7 @@ NET["api.open-meteo.com"] = sky(NOW[0], rain=[(1, 3)])             # what "the i
 | --- | --- | --- |
 | `service.py` | starts everything and keeps it running, one copy only. `--no-stage`, `--no-cable`, `--no-remote`, `--test-tools` | `link` |
 | `link.py` | the line to the cloud. Stops for good at a 401 (address no longer valid) and never tries again and again | `link` |
-| `powers.py` | all 30 tools | `powers`, `texts` |
+| `powers.py` | all 31 tools | `powers`, `texts` |
 | `nerve.py` | how the robot is: awake, listening, talking, which app. From the cable's log, or over Wi-Fi from Boop's own program | `nerve` |
 | `remote.py`, `app/remote.html`, `app/screen.html` | phone page, big screen, the line to Boop's own program (`/live`) | `remote`, `pages`, `phone_doc` |
 | `panel.py` | what Boop's screens get to know | `panel` |
@@ -207,9 +213,12 @@ NET["api.open-meteo.com"] = sky(NOW[0], rain=[(1, 3)])             # what "the i
 | `monitor.py`, `app/monitor.html`, `app/monitor.swift` | the widget about him that is always on this Mac's screen: the words, the page, the Mac app around it ([health.md](health.md), "The widget on this Mac") | `monitor`, `pages`, `remote` |
 | `stage.py`, `shows.py`, `director.py` | head, face and lights over Bluetooth | `stage`, `director` |
 | `dance.py`, `content/dances.json` | the song for a dance, and at which second it is | `dance` |
+| `enough.py` | "stop", "quiet", "bye": which words end his talk | `enough`, `remote` |
+| `eyes.py`, `app/eyes.swift`, `practice.py`, `boop/firmware/robot/eyes.cc`, `sight.h` | what his camera sees and what he makes of it · the helper that asks Apple's Vision · a drawn person to practice with · on his chip: when he looks, and how a picture gets small ([eyes.md](eyes.md)). `camera` plays the driver below them, Espressif's with our change in `stackchan.patch` | `eyes`, `remote`, `camera` |
+| `portrait.py` | he draws whoever sits there: a few hundred points out of one picture | `portrait` |
 | `boop/firmware/robot/voice.h`, `bridge.h`, `called.h`, `boop/firmware/stackchan.patch` | not a part of the brain: Boop's own voice and his talks with the cloud, on his chip ([firmware/README](../boop/firmware/README.md), "His voice") | `voice` |
 | `boop/firmware/components/boop/quick_math.h` | not a part of the brain: the waves in his pictures, worked out quickly on his chip | `waves` |
-| `boop/src/` | not a part of the brain: his screens. `wild` plays mad days on them, with a watchdog for the memory (20 s, `tests/test_wild.py 500` for 500 days) | `panel`, `wild` |
+| `boop/src/` | not a part of the brain: his screens. `wild` plays mad days on them, with a watchdog for the memory (20 s, `tests/test_wild.py 500` for 500 days). `boxes` asks every point of thousands of boxes whether it has the right color (4 s). `steps` finds any hand or foot of the dancer that jumps (6 s) | `panel`, `wild`, `boxes`, `steps` |
 | `pocket.py` | messages to the phone (ntfy, switched off) | `places` |
 | `store.py` | the notebook on the disk, and the clock (`now()`) | all |
 | `phrases.py` | jokes, cheers, and the plain ways to say a time | `times`, `texts` |

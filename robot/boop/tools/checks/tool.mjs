@@ -2,10 +2,10 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DANCES, DREAMS, FEELINGS, load, PAGES } from "../../web/boop.js";
-import { calm, cover, NOW, QUIET, SAMPLE, song, SONGS, SPOTS, TIMERS, TROUBLE, WORDS } from "../sample.mjs";
+import { DANCES, DREAMS, FEELINGS, HIDDEN, load, PAGES } from "../../web/boop.js";
+import { calm, cover, DRAWING, NOW, QUIET, SAMPLE, song, SONGS, SPOTS, TIMERS, TROUBLE, WORDS } from "../sample.mjs";
 
-export { calm, cover, DANCES, DREAMS, FEELINGS, NOW, PAGES, QUIET, SAMPLE, song, SONGS, SPOTS, TIMERS, TROUBLE, WORDS };
+export { calm, cover, DANCES, DRAWING, DREAMS, FEELINGS, NOW, PAGES, QUIET, SAMPLE, song, SONGS, SPOTS, TIMERS, TROUBLE, WORDS };
 export const STORMS = { t: "notices", rows: ["High Wind Warning", "Coastal Flood Warning", "Flood Watch"].map(title => ({ kind: "weather", title, text: "tomorrow from 10 AM to 10 PM", bad: 1 })) };
 export const PICKS = SAMPLE.find(m => m.t === "out");
 
@@ -29,7 +29,7 @@ export async function boop(sample = true, seed = 7) {
     later(seconds) { start += seconds, o.run(.3); },                            // only the clock moves on
     tap(x, y) { b.wasm.touch(x, y, 1), o.run(.07), b.wasm.touch(x, y, 0), o.run(.07); },
     drag(x0, y0, x1, y1, s = .2) { const n = Math.max(2, Math.round(s * 30)); for (let i = 0; i <= n; i++) b.wasm.touch(Math.round(x0 + (x1 - x0) * i / n), Math.round(y0 + (y1 - y0) * i / n), 1), o.run(.03); b.wasm.touch(x1, y1, 0), o.run(.03); },
-    page: () => [...PAGES, "Dance"][b.wasm.page()] ?? "no page", feels: () => FEELINGS[b.wasm.shows()],
+    page: () => [...PAGES, ...HIDDEN][b.wasm.page()] ?? "no page", feels: () => FEELINGS[b.wasm.shows()],
     open(p) { b.message({ t: "show", page: p }), o.run(.4); },
     buttons() { o.open("Timers"), o.tap(290, 26), o.run(.3); },                 // the six for a new timer. While none runs, that screen is a calm place
     row(n) { b.wasm.touch(160, 68 + n * 59, 1), o.run(.07), b.wasm.touch(160, 68 + n * 59, 0), o.run(.8); },                    // a tap on the first, second, third idea that one can see

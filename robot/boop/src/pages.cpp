@@ -10,10 +10,10 @@
 
 namespace boop {
 
-const About ABOUT[PAGES + 1] = {
+const About ABOUT[PAGES + 2] = {
     {"Face", ICON_FACE, tint::PINK}, {"Words", ICON_DAWN, tint::ORANGE}, {"Trains", ICON_TRAIN, tint::GREEN}, {"Weather", ICON_WEATHER, tint::BLUE}, {"Today", ICON_TODAY, tint::ORANGE},
     {"Timers", ICON_TIMER, tint::YELLOW}, {"Weekend", ICON_PARTY, tint::VIOLET}, {"Food", ICON_FOOD, tint::TEAL}, {"Music", ICON_MUSIC, tint::PINK},
-    {"Dance", ICON_MUSIC, tint::PINK},
+    {"Dance", ICON_MUSIC, tint::PINK}, {"Drawing", ICON_FACE, tint::PINK},
 };
 
 namespace {
@@ -847,6 +847,23 @@ public:
     bool moves() const override { return true; }
 };
 
+// ---------------------------------------------------------------- he draws whoever sits there (drawing.h)
+class DrawPage : public Page {
+public:
+    using Page::Page;
+    Sketch paper;
+    bool still = false;
+    void build(lv_obj_t* root) override { paper.make(root, 0, 0, WIDE_PX, HIGH_PX); }
+    void tick(float dt) override
+    {
+        if (still) return;                                                      // it is finished, and costs nothing any more
+        Drawing& d = app.know.drawing;
+        d.step(dt), still = d.rests();
+        paper.draw(Drawing::paper(app.look()), [&](Scene& s) { d.paint(s, app.look()); });
+    }
+    int where() const override { return app.know.drawing.drawn(); }
+};
+
 }  // namespace
 
 Page* make_dance(Boop& app) { return new DancePage(app); }
@@ -855,6 +872,7 @@ Page* make_page(PageId id, Boop& app)
 {
     switch (id) {
         case DANCE_PAGE: return make_dance(app);
+        case DRAW_PAGE: return new DrawPage(app);
         case TRAIN_PAGE: return new TrainPage(app);
         case WEATHER: return new WeatherPage(app);
         case TODAY: return new TodayPage(app);

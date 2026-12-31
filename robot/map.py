@@ -120,7 +120,7 @@ def main(args):
             if folder in same:
                 same[folder].append(p.name)
             elif not (pair and p.suffix == ".h"):                                # it stands beside its .cpp, which says the same about itself
-                print("%s  %.0fk  %s" % ("%s%s" % (p.relative_to(HERE), ", .h" if pair else ""), max(1, sum(map(tokens, [p, *pair])) / 1000), short(about(p), 62)))
+                print("%s  %.0fk  %s" % ("%s%s" % (p.relative_to(HERE), ", .h" if pair else ""), max(1, sum(map(tokens, [p, *pair])) / 1000), short(about(p), 56)))
         names = [re.fullmatch(r"test_(.+)\.py", n) for n in same["tests"]]        # robot test wants only this part of the name
         print("tests/  %s\ntests/test_NAME.py  %s" % (" ".join(n for n, m in zip(same["tests"], names) if not m), " ".join(m[1] for m in names if m)))
         print("content/NAME.json  %s" % " ".join(n.removesuffix(".json") for n in same["content"]))

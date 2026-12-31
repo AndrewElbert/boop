@@ -33,7 +33,7 @@ enum Feeling : uint8_t {                                    // the first 21 are 
 extern const char* const FEELING_NAMES[FEELINGS];
 Feeling feeling(const char* name);                          // NEUTRAL when it is unknown
 
-enum Bit : uint8_t { NO_BIT, HEART_BIT, TEAR, ZED, NOTE, SPARK_BIT, WHAT, WOW, PUFF, STAR };       // little things that fly around the face
+enum Bit : uint8_t { NO_BIT, HEART_BIT, TEAR, ZED, NOTE, SPARK_BIT, WHAT, WOW, PUFF, STAR, WAVING, THUMB };       // little things that fly around the face. The last two are his own hand
 enum Hat : uint8_t { NO_HAT, PARTY, NIGHTCAP, HEADPHONES, SCARF, UMBRELLA, SHADES };
 
 class Face {

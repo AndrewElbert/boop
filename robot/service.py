@@ -211,6 +211,7 @@ async def main(args):
         if room.leaving:
             await room.leaving
         await audio.Speaker.close()
+        powers.eyes.light.close(), powers.eyes.heavy.close()
         log.info("stopped")
     return code
 

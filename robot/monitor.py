@@ -27,7 +27,7 @@ TOOLS = {                                                   # each tool in "Last
     "hello": "hello", "remember": "a note", "recall": "his memory", "forget": "forgetting", "message": "a message", "remind": "a reminder", "reminders": "reminders", "lists": "your lists",
     "trains": "trains", "weather": "weather", "news": "news", "look_up": "a question", "sports": "scores", "calculate": "a sum", "speak_language": "a language", "music": "music", "dance": "a dance", "sound": "a sound",
     "voice": "his voice", "beep": "Beep", "joke": "a joke", "fun": "something fun", "my_feelings": "his mood", "house_check": "the house", "my_day": "your day", "logbook": "the logbook",
-    "help_now": "first aid", "nearby": "places nearby", "events": "things to do", "to_phone": "your phone", "morning_quote": "words for today",
+    "help_now": "first aid", "nearby": "places nearby", "events": "things to do", "to_phone": "your phone", "morning_quote": "words for today", "look": "his eyes",
 }
 LOOKS = {                                                   # and "Looking up ...", for the ones that look something up
     "trains": "the trains", "weather": "the weather", "news": "the news", "look_up": "an answer", "sports": "the scores", "music": "the music", "my_day": "your day", "logbook": "the logbook",

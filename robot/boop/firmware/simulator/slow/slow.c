@@ -22,7 +22,7 @@
 
 QEMU_PLUGIN_EXPORT int qemu_plugin_version = QEMU_PLUGIN_VERSION;
 
-enum { CLASSES = 16, MADE = 14, BIG, HALF = 320 * 240 / 2, STACK = 256, DRAWS = 1 };       // BIG: every picture that paints half of the glass or more, once again. MADE: every one that only makes a screen (Boop::hide), it paints a single point. DRAWS: the half of the chip on which the pictures are made
+enum { CLASSES = 17, MADE = 15, BIG, HALF = 320 * 240 / 2, STACK = 256, DRAWS = 1 };       // BIG: every picture that paints half of the glass or more, once again. MADE: every one that only makes a screen (Boop::hide), it paints a single point. DRAWS: the half of the chip on which the pictures are made
 typedef struct { uint64_t work, clocks, data, back, code; } Cost;               // instructions and their clocks; lines of data that were missing, and that had to be written back before; lines of code
 static void add(Cost* to, const Cost* c) { to->work += c->work, to->clocks += c->clocks, to->data += c->data, to->back += c->back, to->code += c->code; }
 static Cost less(Cost a, Cost b) { return (Cost){a.work - b.work, a.clocks - b.clocks, a.data - b.data, a.back - b.back, a.code - b.code}; }

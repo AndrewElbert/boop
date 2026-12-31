@@ -11,6 +11,7 @@ it, too. So only the functions that save the most for their size, as the slow ch
 
 If build.sh says that some are missing: somebody has changed a function or its name. Nothing is broken, but a picture takes longer. The first line makes it good again:
 then build, and "simulate.sh slow" shows what it brings."""
+import ast
 import collections
 import csv
 import os
@@ -22,8 +23,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parents[1]
 LIST = HERE / "components/boop/hot.lf"
 EMPTY = "# No list yet, or emptied to make a new one: tools/hot.py\n"
-COUNTS = {0: 0.35, 12: 0.35, 15: 0.2, 10: 0.1}                                   # his face, a talk, pictures of half the glass or more, asleep: most of all what somebody looks at
-NAMES = {0: "his face", 12: "a talk", 15: "big pictures", 10: "asleep"}
+KINDS = ast.literal_eval(re.search(r"^KINDS = (\[.*\])$", (HERE / "simulator/slow/slow.py").read_text(), re.M)[1])       # what the numbers in the measured day mean. By name: a new screen moves the numbers
+NAMES = {KINDS.index(k): words for k, words in (("Face", "his face"), ("talk", "a talk"), ("big", "big pictures"), ("Dance", "a dance"), ("asleep", "asleep"))}
+COUNTS = dict(zip(NAMES, (0.3, 0.3, 0.15, 0.15, 0.1)))                          # most of all what somebody looks at, and then what is the most work. big: half the glass or more, so every page that opens
+BIG = KINDS.index("big")
 DATA, BACK, CODE, HALF = 1.85, 1.75, 1.10, 320 * 240 // 2                       # as in slow.py: microseconds to get a line of data, to write one back, to get a line of code; what a big picture is
 FOREIGN = ("libm.a", "libc.a", "libgcc.a")                                      # come with the compiler. The linker generator does not look into them: it only takes a whole file of theirs, and says nothing about a name
 
@@ -69,7 +72,7 @@ def make(build, kB):
     time = collections.Counter()
     for r in csv.reader(open(build / "slow/frames.csv")):                       # screen, strips, points, the five costs of thinking, and of painting
         c = [int(r[i]) + int(r[i + 5]) for i in range(3, 8)]
-        for kind in [int(r[0])] + [15] * (int(r[2]) >= HALF):
+        for kind in [int(r[0])] + [BIG] * (int(r[2]) >= HALF):
             time[kind] += c[1] / 240 + c[2] * DATA + c[3] * BACK + c[4] * CODE
     waits, strange = [collections.defaultdict(collections.Counter) for _ in range(2)]                                     # each function: for which part of a picture's time it waits, for each kind of picture
     for r in csv.reader(open(build / "slow/functions.csv")):                    # screen, the five costs of the function itself, five with all that it calls, address, size, name

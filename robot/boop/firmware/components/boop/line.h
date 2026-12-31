@@ -18,10 +18,20 @@ struct Home {                                               // where the Mac is.
     bool read(const char* line);                            // "boop home <name> <port> <key> <address>". false: that was something else
 };
 
+struct Slice {                                               // of something large: what it is, and where its bytes lie. They stay there until the next question
+    uint8_t head[24];
+    const uint8_t* from = nullptr;
+    size_t size = 0;
+};
+
 struct Doorman {                                            // what the line needs from the robot. Called in the line's own task, which must not write to the flash
     virtual bool cable(Home&) { return false; }             // did a new home come through the cable?
     virtual void keep(const Home&) {}                       // remember it
     virtual bool mine(const cJSON*) { return false; }       // a message came. true: it was for the robot itself (see tune.h), so its screen does not get it
+    virtual bool slice(Slice&) { return false; }              // a picture for the Mac goes part by part, whenever the line has nothing else to say. true: here is one
+    virtual void sent(int) {}                               // so many microseconds that part kept the line busy: with a bad Wi-Fi it has to wait until the one before it has arrived
+    virtual int pause() { return 50; }                      // and so many ms later the line asks for the next one, if nobody says anything before
+    virtual void gone() {}                                  // the line has broken
 };
 
 class Line {
@@ -39,6 +49,7 @@ private:
     void talk(int s);                                       // until the line breaks
     bool frames();                                          // false: enough
     bool say(int s, int kind, const char* text, size_t size);
+    bool show(int s, const Slice& p);
     bool room(size_t size);
 
     Device* device_ = nullptr;

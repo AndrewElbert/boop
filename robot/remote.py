@@ -33,11 +33,13 @@ import outings
 import panel
 import spotify
 import web
+from enough import enough
 from powers import order
 from times import say_rule
 
 HERE = Path(__file__).resolve().parent
 PORT = int(os.environ.get("ROBOT_PORT", "8095"))
+ANSWERS = 15                                                      # seconds: what he says so long after a "stop" or "bye" is still the answer to it
 FILES = {"/": ("remote.html", "text/html; charset=utf-8"), "/screen": ("screen.html", "text/html; charset=utf-8"), "/health": ("health.html", "text/html; charset=utf-8"),
          "/monitor": ("monitor.html", "text/html; charset=utf-8"),
          "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"), "/icon.svg": ("icon.svg", "image/svg+xml"),
@@ -101,6 +103,13 @@ class Remote:
         self.dancer = powers.dancer                               # he dances to a song (dance.py)
         self.dancer.show, self.dancer.screens = self._boop, self._boops
         self.dancer.listeners.append(self.changed.set)
+        self.eyes = powers.eyes                                   # his camera (eyes.py)
+        self.eyes.send = self.eyes.show = self.tune               # who is there, and a drawing of them: for the robot alone, not for a preview in a browser
+        self.eyes.stop_wanted = lambda: self.nerve.state == "speaking" or any(not r["heard"].is_set() for r in self.clock.ringing.values())
+        self.eyes.talks = lambda: self.nerve.awake
+        self.eyes.lively = lambda: self.nerve.awake or bool((self.room.on() or {}).get("playing"))
+        self.eyes.listeners.append(self._saw)
+        self.enough, self.enough_at = "", -1e9                    # they have said "stop" or "bye", and when
         self.sunrise = -1e9                                       # when the words for today were said out loud for the last time
         self.pulses, self.paired_at = collections.deque(maxlen=200), -1e9          # how the robot feels from the inside; when it was told where this Mac lives
         self.health = self.tries = None                           # the notebook of all days (health.py) and what was tried (trials.py), when there is one
@@ -122,6 +131,7 @@ class Remote:
             return self._pair()
         if kind in ("heard", "said", "woke"):
             self._talk(kind, text)
+        self._enough(kind, text)
         previews = self._boops(real=False)                      # the real one has its talk first hand
         if previews:
             if kind == "heard":
@@ -130,6 +140,26 @@ class Remote:
                 self._boop({"t": "feel", "name": panel.feeling(text)}, previews), self._boop({"t": "says", "text": panel.clip(text, 500)}, previews)
             else:
                 self._boop({"t": "mode", "name": self.nerve.state if self.nerve.state in ("listening", "speaking") else "idle"}, previews)
+        self.changed.set()
+
+    def _enough(self, kind, text):
+        """"Stop", "quiet", "bye" (enough.py): the cloud would answer that with one more speech. It says that he speaks before his first word is here, so he hangs up and nobody hears it."""
+        if kind == "heard":
+            self.enough, self.enough_at = enough(text), time.monotonic()
+            if self.enough == "stop":
+                self._still()
+        elif kind == "woke" or (kind, text) == ("state", "idle"):                                        # somebody calls him again, or it has worked
+            self.enough = ""
+        if self.enough and self.nerve.state == "speaking" and time.monotonic() - self.enough_at < ANSWERS:
+            self.tune({"t": "sign", "name": "palm"})             # for his chip that is an open hand: silent at once, and the talk is over
+            if kind == "state":
+                log.info("a word silences him, %.1f s after it was heard: %s", time.monotonic() - self.enough_at, self.enough)                # stop or bye, never what they said
+
+    def _still(self):
+        """An open hand, or the word for it: what rings is quiet now. If nothing rings, what plays."""
+        self.asked = time.monotonic()
+        if not self.clock.stop():
+            self.keep(self.powers.quiet())
         self.changed.set()
 
     def _pair(self):
@@ -177,6 +207,11 @@ class Remote:
         head = facts and monitor.headline(dict(facts, now=now, what=what, busy=self.powers.busy, last=did, here=self.here, **self.gone))
         return {"type": "now", "what": what, "busy": self.powers.busy, "cloud": not self.gone["cloud"], "report": round(self.report or facts and facts["heard"] or 0), "did": did or None, "head": head}
 
+    def _saw(self, what, more):
+        """He has seen something. His face answers by itself; here is only what this Mac has to do: an open hand stops whatever rings or plays. (While he talks he stops by himself: boop_robot.cc.)"""
+        if (what, more) == ("sign", "palm"):
+            self._still()
+
     def _words(self):
         """The words for today are being said out loud: Boop's screen shows the sunrise to them."""
         self.sunrise = time.monotonic()
@@ -204,7 +239,7 @@ class Remote:
         return next((c for c, role in self.open.items() if role == "robot"), None)
 
     def tune(self, message):
-        """Numbers that the real robot can change while he runs (trials.py). False when he isn't there."""
+        """For the real robot alone: numbers that he can change while he runs (trials.py), or a drawing. False when he isn't there."""
         line = self.line_of_boop()
         if line is not None:
             self._boop(message, [line])
@@ -244,7 +279,7 @@ class Remote:
             "reminders": [{"id": i["id"], "kind": i["kind"], "what": i["what"], "at": when(i["at"]), "made": when(i["made"]), "repeat": i["repeat"], "again": say_rule(i["repeat"]), "label": c.label(i, now)} for i in c.waiting()[:40] if i["kind"] != "news"],
             "ringing": [{"id": r["item"]["id"], "what": r["item"]["what"], "kind": r["item"]["kind"]} for r in c.ringing.values() if r["item"]["kind"] != "chat" and not r["heard"].is_set()],
             "facts": [{"id": f["id"], "text": "A secret. The robot keeps it to itself." if f.get("hush") else f["text"], "about": "" if f.get("hush") else f["about"], "at": f["at"][:10]} for f in sorted(self.memory.live(), key=lambda f: f["at"], reverse=True)[:300]],
-            "people": list(self.memory.people), "lists": {k: v for k, v in s.doc("lists", {}).items() if v},
+            "people": list(self.memory.people), "lists": {k: v for k, v in s.doc("lists", {}).items() if v}, "eyes": {"may": self.eyes.may, "works": not self.eyes.missing},
             "mail": [{"id": m["at"], "to": m["to"], "from": m["from"], "text": m["text"], "delivered": bool(m.get("delivered"))} for m in s.doc("messages", [])[-30:]],
             "soul": {"mood": me["mood"], "why": me["why"], "level": level, "title": self.soul.title(level), "need": need, "streak": me["streak"]},
             "home": "%s, %s" % (home["name"], home["region"]) if home else "", "weather": self.sky,
@@ -440,6 +475,7 @@ class Remote:
             self.open[connection] = role = "robot" if robot else first.get("role") if first.get("role") in ("screen", "boop", "health") else "phone"
             if robot:
                 log.info("Boop's own screen is on the line")
+                self.eyes.on_the_line(True)
                 self.nerve.wifi = True
                 self.nerve._touch()
             if role in ("boop", "robot"):
@@ -458,6 +494,10 @@ class Remote:
                 if self.spotify.picture:
                     await connection.send(json.dumps(self._cover()))
             async for raw in connection:
+                if isinstance(raw, bytes):                     # a part of a picture. From nobody else than Boop himself
+                    if robot:
+                        self.eyes.piece(raw)
+                    continue
                 if robot or len(self.jobs) < 26:                # 20 wishes of the phone page, and the six looks around. Boop's own words get through even beside a phone page that hangs
                     self.keep(self._answer(connection, raw))
         except ConnectionClosed:
@@ -465,6 +505,7 @@ class Remote:
         finally:
             if self.open.pop(connection, None) == "robot":
                 log.info("Boop's own screen has hung up")
+                self.eyes.on_the_line(False)
                 self.nerve.wifi = False
                 self.nerve._touch()
 
@@ -524,6 +565,10 @@ class Remote:
             log.warning("Boop's program has crashed and started again: %s", p.get("why"))
         if isinstance(m.get("steps"), list) and len(m["steps"]) < 12:               # how much memory was free at each stage of the start: only in the first report
             p["steps"] = [v for v in m["steps"] if isinstance(v, (int, float))]
+        self.eyes.able = self.dancer.able = isinstance(e := m.get("eyes"), list)       # a program from before December 31, 2026 says nothing about its eyes, because it has none. And it knows only two dances
+        if self.eyes.able and len(e) == 6 and all(isinstance(x, int) for x in e) and (e[0] or e[2]):
+            self.eyes.felt = e                                    # how often he looked says when somebody was here, so that stands in no file. What went wrong does
+            p["blind"], p["glance"], p["torn"], p["strip"] = e[2:]
         self.report = time.time()
         self.powers.pulse = dict(p, at=round(self.report), page=health.page(p))
         self.pulses.append(self.powers.pulse)
@@ -608,12 +653,12 @@ class Remote:
             return "Playing %s." % name if not problem else _sorry(_plain(problem))
 
     async def do_dance(self, m):
-        """{"name": renegade or corvette}, or {"act": "stop"}"""
+        """{"name": renegade, corvette or crank}, or {"act": "stop"}"""
         if _words(m, "act", 10) == "stop":
             self.dancer.over()
             return
         d = self.dancer.which(_words(m, "name", 20)) or _sorry("Boop doesn't know that dance.")
-        problem = self.dancer.trouble()
+        problem = self.dancer.trouble(d)
         if problem:
             _sorry(_plain(problem))
         if self.nerve.awake:
@@ -628,6 +673,20 @@ class Remote:
             self.dancer.finished()
         else:
             self.dancer.over()
+
+    async def do_eyes(self, m):
+        """{"open": true or false}: may he look? {"practice": seconds}: a drawn person instead of his camera, to measure what it costs"""
+        if not self.eyes.able and m.get("open") is not False:
+            _sorry("Boop's eyes come with his next program, and that one is not on him yet.")
+        if "practice" in m:
+            told = await self.eyes.rehearse(_number(m, "practice", 5, 600, 60)) or _sorry("Boop's screen has to be on the line for that, and nobody else may practice.")
+            return {"type": "practice", **told, "chip": self.eyes.felt}
+        if not isinstance(m.get("open"), bool):
+            _sorry("Open or closed?")
+        if m["open"] and self.eyes.missing:
+            _sorry("The small program that looks at his pictures is missing on the laptop. Start him once with: robot again")
+        self.eyes.let(m["open"])
+        return "His eyes are open. A small green dot on his screen shows when he looks." if m["open"] else "His eyes are closed. His camera rests until somebody asks for a photo."
 
     async def do_playlist(self, m):
         """Keep a playlist under a name ({"name", "link"}), or forget it ({"drop"})."""

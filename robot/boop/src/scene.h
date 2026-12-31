@@ -96,6 +96,7 @@ private:
     int add(uint8_t kind, Ink ink, int inside, float l, float t, float r, float b, const float* a, int na, const Point* p = nullptr, int n = 0);
     template <class D> int run(Picture& pic, const Shape& s, Area a, D& at, float soft) const;
     int eyeball(Picture& pic, const Shape& s, const Reach& all, Area a) const;
+    int block(Picture& pic, const Shape& s, Area a) const;
     template <class D> int cutout(Picture& pic, const Shape& s, Area a, const Area& strip, D& shape, float soft) const;
 };
 

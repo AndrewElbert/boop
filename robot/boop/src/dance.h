@@ -1,4 +1,4 @@
-// dance.h - Boop dances: two dances that people made up on TikTok, as well as somebody can do them who has a neck, twelve lights and a screen.
+// dance.h - Boop dances: three dances that people made up and everybody copied, as well as somebody can do them who has a neck, twelve lights and a screen.
 //
 // A dance is a list of poses (steps.h), and every pose has its count of the music: at that moment he has to be in it. On the way there he does what dancers do: he waits, and then he goes quickly.
 // Who made up the steps stands on the screen, as people do it on TikTok ("dc:"). The songs come from the Spotify app on the Mac: see ../../dance.py, which also tells him at which second they are.
@@ -9,11 +9,13 @@
 
 namespace boop {
 
-enum Dance : uint8_t { NO_DANCE, RENEGADE, CORVETTE, DANCES };
+enum Dance : uint8_t { NO_DANCE, RENEGADE, CORVETTE, CRANK, DANCES };
 
 struct Stance {                                                                 // what the real robot does at a moment
     float yaw = 0, pitch = 0;                                                   // where his head goes to, in degrees: to the right of who looks at him, and up
     Ink left = 0, right = 0;                                                    // the lights on his body, as somebody sees them who looks at him
+    float home_yaw = 0, home_pitch = 0;                                         // where his head belongs when nothing else is going on: to whoever is there
+    bool open = true;                                                           // his eyes are open. A camera behind shut eyes would be a lie
 };
 
 Dance dance_named(const char* name);

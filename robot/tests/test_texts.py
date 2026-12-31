@@ -50,7 +50,8 @@ check("no tool is a game or offers one (%d tools)" % len(tools), "game" not in t
 check("no tool is a show", "show" not in tools and not any(hasattr(shows, x) for x in ("SHOWS", "ACTS", "perform")), sorted(tools))
 no = {k: asyncio.run(p.fun(k)) for k in ("a show", "magic show", "perform something")}
 check("whoever asks for a show gets a friendly no", all("no shows" in x and "friendly" in x for x in no.values()) and "Not a show" in tools["fun"], no)
-check("he knows two dances and says so: no others", "Renegade" in tools["dance"] and "Corvette Corvette" in tools["dance"] and "no others" in tools["dance"], tools["dance"])
+check("hit em with it: the voice cloud is told what that means", "Hit em with it!" in tools["dance"] and "Crank That" in tools["dance"], tools["dance"])
+check("he knows three dances and says so: no others", all(x in tools["dance"] for x in ("Renegade", "Corvette Corvette", "Crank That", "no others")), tools["dance"])
 check("\"show me a fact\" is no wish for a show", "no shows" not in asyncio.run(p.fun("show me a fun fact")))
 check("no points for shows", "show" not in soul.POINTS)
 SHOW = re.compile(r"\bget ready: |love letter|mood lamp|birthday show|now on stage|pick a show|\bendshow\b|\bstage: magic", re.IGNORECASE)

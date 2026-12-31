@@ -62,7 +62,7 @@ Something is listed there? A visit before you did not finish. It is the loop's o
 
 ## Before a program goes on
 
-A program counts as tested when all four tests on the simulated chip were good for exactly these sources.
+A program counts as tested when all five tests were good for exactly these sources: four on the simulated chip, and one with the driver of his camera, which that chip does not have.
 
 ```bash
 cd ~/homelab/tools/robot/loop/robot && BOOP_BUILD=~/homelab/tools/robot/build-loop boop/firmware/test.sh

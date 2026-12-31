@@ -43,6 +43,16 @@ public:
     void wear(Hat h);                           // NO_HAT takes it off
     void act(Feeling f, float seconds);         // show this for a while, then go on
 
+    // What his camera sees, by way of the Mac (robot/eyes.py). Directions are degrees of his neck: 0 is straight ahead, right and up are more
+    void sees(int people, float yaw, float pitch);          // so many people, and there is the one he looks at. Nobody: there they usually are
+    void blind() { people_ = 0, home_x_ = home_y_ = 0; }    // he may not look any more, or the Mac is gone
+    void sign(const char* name);                            // a hand or a mouth said something: hello, smile, wave, up, ...
+    void body(float yaw, float pitch, bool looks, bool covered);                 // his head turns to there; his camera is on; somebody holds a hand before it
+    bool there() const { return people_ > 0 && seen_ < 25; }                     // the Mac hears of them every ten seconds at least
+    bool looks() const { return looks_; }
+    bool open() const { return shows_ != ASLEEP && (!naps() || peek_ > 0); }     // his eyes are open, or one of them is
+    void home(float& yaw, float& pitch) const { yaw = home_x_, pitch = home_y_; }
+
     Feeling shows() const { return shows_; }
     void dream(int n);                          // falls asleep and has this dream
     Sleep sleep;
@@ -70,6 +80,12 @@ private:
     bool finger_ = false, petted_ = false, dark_ = false;
     Tune music_ = SILENT;
     float finger_x_ = 0, finger_y_ = 0, finger_t_ = 0, pet_t_ = 0, turn_x_ = 0, tune_ = 0;
+    int people_ = 0;
+    float seen_ = 0, home_x_ = 0, home_y_ = 0;                                   // since the Mac spoke of people; where they are
+    float head_x_ = 0, head_y_ = 0, to_x_ = 0, to_y_ = 0;                        // where his head is, and where it turns to
+    float ahead_x_ = 0, ahead_y_ = 0;                                            // so much of where his eyes look is no business of his neck
+    float smiled_ = 0;                                                           // he has just smiled back: not again and again
+    bool body_ = false, looks_ = false, covered_ = false, aside_ = false;        // body_: there is a neck that says where it is, so nobody has to guess. aside_: his eyes rest from somebody's face
     int turns_ = 0, way_ = 0, pokes_ = 0, boops_ = 0, hurt_ = 0;
     float turns_t_ = 0, poke_t_ = 0, drowsy_ = 0, awake_ = 0, quiet_ = 0, peek_ = 0;             // quiet_: nobody has wanted anything for so long, and nothing was to be heard
     uint32_t seed_ = 1;
@@ -80,6 +96,7 @@ private:
     void greet(Feeling f);                      // what flies around when a feeling starts
     void toss_more(float seconds);
     void look_far(float seconds);
+    void glance();
     void look_back();
 };
 

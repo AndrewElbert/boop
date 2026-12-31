@@ -89,14 +89,29 @@ What he wants to do stands in `src/life.cpp`. Whether a motor may turn is anothe
 
 ## He dances
 
-Two dances that people made up on TikTok: the Renegade, and Corvette Corvette. Here he has arms and legs. The stage takes the whole screen, who made up the steps stands on the lower edge, and his real head and his lights dance along.
+Three dances that everybody copied from the one who made them up: the Renegade and Corvette Corvette from TikTok, and Crank That from 2007, when there was no TikTok yet. Here he has arms and legs. The stage takes the whole screen, who made up the steps stands on the lower edge, and his real head and his lights dance along.
 
 - `src/steps.h` has the steps as a table, one line for one pose: the count of the song at which he has to be in it, his hands, his hips, and where his head looks. One can read it like a dance lesson, and change a pose without understanding the rest. They were read off videos of the dances, picture by picture. Where dancers do it in two ways, it is the way of most of them.
-- `src/dance.cpp` does them. On the way to a pose he does what dancers do: he waits, and then he goes quickly and a bit too far (`HIT`), or he flows (`GLIDE`). His elbows find their place by themselves. It also has what he plays with: a cap, a steering wheel, two dice, stars that he blows off his palm.
-- What makes a dance is also when nothing happens: in Corvette Corvette he bounces, drives and shakes his behind, then stands almost still with a cool face and two tiny dice, and then goes big again. So each part has a number for how much the beat moves him (`Part`): his knees, and the lights on his body, which get bright when the bass of the song hits. Under the last four hip pops of the Renegade there is no bass at all, so there it is 0.
+- `src/dance.cpp` does them. On the way to a pose he does what dancers do: he waits, and then he goes quickly and a bit too far (`HIT`), or he flows (`GLIDE`). His elbows find their place by themselves. It also has what he plays with: a cap, a steering wheel, two dice, stars that he blows off his palm, glasses with his own name on them (the singer of Crank That wore such ones), and a cape for the moment in which he flies.
+- What makes a dance is also when nothing happens: in Corvette Corvette he bounces, drives and shakes his behind, then stands almost still with a cool face and two tiny dice, and then goes big again. So each part has a number for how much the beat moves him (`Part`): his knees, and the lights on his body, which get bright when the bass of the song hits. Under the last four hip pops of the Renegade there is no bass at all, so there it is 0. When it hits stands in
+  `dance.cpp` (`Bass`), for eight rounds of eight counts: in Crank That the bass goes away in the second half, and what one hears then is a finger snap on 1 and 5. In the five seconds before he begins he leans on that snap, and his lights climb with a call in the song.
+- Crank That goes to the right first, and then all of it once more to the left. So only one half stands in the table, and the compiler makes the other one out of it (`both_sides`): one place to change a step, and nothing to work out while he dances.
 - Everything is a function of the time, as in the dreams. So any moment can be drawn at once, and `tools/checks/dance.mjs` looks at thirty moments of every second: the head between its limits, the lights never more than three flashes a second.
-- The clock is the song's: see [../docs/brain.md](../docs/brain.md), "Two dances". The preview page has a button for each of them, without music.
+- The clock is the song's: see [../docs/brain.md](../docs/brain.md), "His dances". The preview page has a button for each of them, without music.
 - The real head goes there as fast as M5Stack's own programs move it. In a talk it never would, because the motors sit next to his ears, but now the music plays, and he has hung up before. It gets one order for each pose and no more: every order makes a motor begin again from speed zero, so many small ones only make him lazy.
+
+## He looks at you
+
+With open eyes (his camera, [../docs/eyes.md](../docs/eyes.md)) the Mac tells his face where somebody is, and his face decides what to do with it:
+
+- **Eyes first, then the head.** `{"t": "sees", "yaw": 12, "pitch": 8}` is a direction in the room. His eyes jump there at once. The robot says where his head really is (`{"t": "body"}`), and while it comes after them, his eyes go back to the middle.
+- **He doesn't stare.** Three seconds at somebody, two or three somewhere else, and only his eyes do that (`Life::glance`). While somebody talks with him he looks away less.
+- **A sign gets an answer** (`Life::sign`): a wave, a smile, a heart. In a talk his face belongs to what he says, and signs wait.
+- **The green dot** lies above all screens and pop-ups while his camera is on.
+- **"Draw me"** (`src/drawing`): the Mac sends some hundred points as one short text, three signs for a point, and he draws them with a pencil, one line after the other, five to nine seconds. A long line is made of short pieces: what moves is
+  only the piece at the pencil, so a picture of it costs less than one of his face. Meanwhile his head goes to whoever he draws and down to his paper, in turn. The lines are only in his memory while the drawing is on the screen.
+
+`tools/checks/eyes.mjs` and `tools/checks/drawing.mjs` look after all of that.
 
 ## Another light in the middle of something
 
@@ -175,7 +190,8 @@ again: a look at the clock at 3 AM stays dark. Both are one row each in `src/loo
 | `src/dawn`, `src/words.cpp` | the sunrise and the starry sky; the quote, the goal and the star |
 | `src/know` | what Boop knows right now, in memory of a fixed size |
 | `src/read.cpp` | reads the small JSON messages of the brain |
-| `src/dance`, `src/steps.h` | the two dances, see "He dances" |
+| `src/dance`, `src/steps.h` | the three dances, see "He dances" |
+| `src/drawing` | he draws whoever sits there, see "He looks at you" |
 | `src/ui`, `src/pages.cpp` | building blocks and the other screens. A `Sketch` keeps the list of shapes of a drawing and paints them when LVGL comes to fetch the pixels, so what nobody gets to see costs nothing |
 | `src/boop` | puts it together: gestures, pop-ups, panel, words under the face |
 | `web/` | the preview: `host.cpp` is the "robot" around the program, `preview.html` the page (it is the room: bright, or dark after "Lights off"), `eyes.cpp` looks at the texts for the tests |
@@ -219,8 +235,8 @@ check("what people get", w.page() === "Timers" && !w.log.sent.length, w.log.sent
 
     ./build.sh                  # a few seconds; the very first time also LVGL, about a minute
     node tools/check.mjs        # plays with the program: fingers, broken messages, 400 screen changes, the real restaurants
-    node tools/check.mjs sleep  # only one of its eleven parts: nap, sleep, limits, everyday, weekend, hands, words, music, robot, head, dance
-    node tools/shoot.mjs DIR    # 64 pictures of all screens (add the word night for the night colors), and the "tape" for the simulated chip
+    node tools/check.mjs sleep  # only one of its thirteen parts: nap, sleep, limits, everyday, weekend, hands, words, music, robot, head, dance, eyes, drawing
+    node tools/shoot.mjs DIR    # 68 pictures of all screens (add the word night for the night colors), and the "tape" for the simulated chip
     python tools/sheet.py DIR all.png                  # puts them on one sheet
     node tools/poster.mjs DIR; python tools/poster.py DIR     # five pictures for the documents: faces, dreams, screens, weekend, morning
     python tools/lesson.py DIR                                # two more: how an eye is made, and the colors before and after
@@ -230,6 +246,8 @@ one, be cut off, or be too pale for its background. Look at the pictures anyway:
 
 `../robot test wild` is the rough one: news in any order, fingers everywhere, photos, jumps of the clock, 60,000 pictures in all. It runs on this Mac with a watchdog that finds the first byte beside its
 place, and the first point on the glass that is old. Touched the way he paints? Then let it play 500 days: `../.venv/bin/python ../tests/test_wild.py 500`, two minutes.
+`../robot test boxes` is the exact one: thousands of boxes, turned, tiny, round, half solid, and every point of them has to have the color that the plain rule gives it.
+`../robot test steps` is for the dances: at every moment where a pose begins or ends, no hand, no foot and no part of his real head may jump. Changed a step? It says which one, and at which count.
 
 The python for the pictures is `~/homelab/tools/drawing/venv/bin/python -I`. `build.sh` needs `~/homelab/tools/drawing` (LVGL 9.5.0, wasi-sdk 35, cJSON 1.7.19). The preview does not: `web/boop.wasm`
 is in Git. The fonts are made by `tools/make_fonts.py` from Nunito, Fraunces and Material Symbols.

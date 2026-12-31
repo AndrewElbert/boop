@@ -45,9 +45,23 @@ bool Boop::message(const char* json)
 
 bool Boop::take(const cJSON* m)
 {
+    if (camera(m)) return true;                                                   // several times a second, and no screen has to be made anew for it
     const bool good = read(m);
     if (good) stale_ = true;
     return good;
+}
+
+bool Boop::camera(const cJSON* m)                                               // what has to do with his camera
+{
+    const char* t = text(m, "t");
+    if (!strcmp(t, "sees")) {
+        if (cJSON_GetObjectItemCaseSensitive(m, "yaw")) life.sees(int(number(m, "n")), float(number(m, "yaw")), float(number(m, "pitch")));
+        else { float yaw, pitch; life.home(yaw, pitch), life.sees(int(number(m, "n")), yaw, pitch); }          // it does not say where, so nobody has moved
+    } else if (!strcmp(t, "sign")) life.sign(text(m, "name")), rest_ = life.mode() == Life::IDLE ? rest_ : 0;
+    else if (!strcmp(t, "eyes")) { if (number(m, "on") <= 0) life.blind(); }
+    else if (!strcmp(t, "body")) body(float(number(m, "yaw")), float(number(m, "pitch")), number(m, "looks") > 0, number(m, "covered") > 0);
+    else return false;
+    return true;
 }
 
 bool Boop::read(const cJSON* m)
@@ -60,7 +74,7 @@ bool Boop::read(const cJSON* m)
         if (!know.ring.on) tell_rung();
         know.online = know.zoned = true, know.zone = int(number(m, "zone"));
     }
-    else if (is("bye")) know.online = false;
+    else if (is("bye")) know.online = false, life.blind();
     else if (is("sky")) {
         Sky& s = know.sky;
         s.known = true, s.night = number(m, "night") > 0, s.now = int(number(m, "now")), s.high = int(number(m, "high")), s.low = int(number(m, "low"));
@@ -163,7 +177,11 @@ bool Boop::read(const cJSON* m)
             if (!strcmp(text(m, "to"), "aloud") && now_) now_->told();
         }
     } else if (is("dance")) dance(dance_named(text(m, "name")), float(number(m, "at")));
-    else if (is("wear")) {
+    else if (is("drawing")) {                                                   // of whoever sits there (drawing.h)
+        if (pop_ == PANEL || pop_ == NOTE_POP || pop_ == DETAILS) close();
+        if (page_ == DRAW_PAGE) go(FACE);                                       // the next one gets a new paper
+        if (know.drawing.read(text(m, "lines"))) go(DRAW_PAGE, 1);
+    } else if (is("wear")) {
         const char* h = text(m, "hat");
         life.wear(!strcmp(h, "party") ? PARTY : !strcmp(h, "scarf") ? SCARF : !strcmp(h, "umbrella") ? UMBRELLA : NO_HAT);
     } else if (is("self")) {

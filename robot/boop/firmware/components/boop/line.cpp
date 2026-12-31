@@ -22,7 +22,7 @@ constexpr char TAG[] = "line";
 constexpr int64_t SILENT = 50'000'000;                                          // the Mac says something every 20 seconds, if only "are you there?". After 50 without a word it is gone
 constexpr size_t MOST = 160 * 1024;                                             // no message is that long
 constexpr int PAUSES[] = {1000, 2000, 4000, 8000, 10000}, LONG_PAUSE = 600'000;
-enum { TEXT = 1, CLOSE = 8, PING = 9, PONG = 10 };                              // kinds of frames
+enum { TEXT = 1, BYTES = 2, CLOSE = 8, PING = 9, PONG = 10 };                   // kinds of frames
 
 char* big(const char* from, size_t size)                                        // a copy in the big memory
 {
@@ -112,6 +112,7 @@ void Line::run()
         }
         if (on_.exchange(false)) {
             ESP_LOGI(TAG, "the Mac is gone");
+            door_->gone();
             while (!device_->tell("bye")) vTaskDelay(pdMS_TO_TICKS(50));
         }
         {
@@ -204,9 +205,24 @@ bool Line::say(int s, int kind, const char* text, size_t size)
     return good;
 }
 
+// A part of a picture. The rules want every byte scrambled with some number, and here that number is zero: so all of it goes out from where it lies, without a copy
+bool Line::show(int s, const Slice& p)
+{
+    const size_t size = sizeof p.head + p.size;
+    uint8_t f[8 + sizeof p.head] = {0x80 | BYTES, 0x80 | 126, uint8_t(size >> 8), uint8_t(size)};
+    if (size < 126 || size > 65535) return false;
+    memcpy(f + 8, p.head, sizeof p.head);
+    iovec both[] = {{f, sizeof f}, {const_cast<uint8_t*>(p.from), p.size}};      // in one go, so that they fill whole packets
+    msghdr all = {};
+    all.msg_iov = both, all.msg_iovlen = 2;
+    const int gone = int(::sendmsg(s, &all, 0)) - int(sizeof f);
+    return gone >= 0 && push(s, reinterpret_cast<const char*>(p.from) + gone, p.size - size_t(gone));
+}
+
 void Line::talk(int s)
 {
-    patience(s, SO_RCVTIMEO, 50);                                               // so often it looks whether there is something to send
+    int pause = 50;                                                             // so often it looks whether there is something to send
+    patience(s, SO_RCVTIMEO, pause), patience(s, SO_SNDTIMEO, 20'000);          // a bad minute of the Wi-Fi is no reason to hang up
     int64_t heard = esp_timer_get_time();
     while (frames()) {
         while (true) {
@@ -221,6 +237,12 @@ void Line::talk(int s)
             if (!good) return;
         }
         if (Home h; door_->cable(h)) { home_ = h, refused_ = false, door_->keep(home_); return; }
+        if (Slice p; door_->slice(p)) {                                         // what he sees comes last, and between two parts there is room for what he says
+            const int64_t begins = esp_timer_get_time();
+            if (!show(s, p)) return;
+            door_->sent(int(esp_timer_get_time() - begins));
+        }
+        if (const int next = door_->pause(); next != pause) patience(s, SO_RCVTIMEO, pause = next);
         if (!room(have_ + 1500)) return;
         const int n = recv(s, in_ + have_, room_ - have_, 0);
         if (n > 0) have_ += size_t(n), heard = esp_timer_get_time();

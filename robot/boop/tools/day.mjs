@@ -1,11 +1,11 @@
-// day.mjs - a day of Boop's in two minutes, as a tape for the simulated chip: he looks around, talks, somebody turns the pages, he dances, he sleeps. In the rhythm of the
+// day.mjs - a day of Boop's in two minutes, as a tape for the simulated chip: he looks around, talks, somebody turns the pages, he dances, he draws, he sleeps. In the rhythm of the
 // real robot (a picture every 53 ms, 57 in a talk, 82 asleep), because what a picture costs depends on how much has moved since the last one.
-//   node tools/day.mjs <folder>        writes tape.txt. firmware/simulate.sh slow plays it
+//   node tools/day.mjs <folder>        writes tape.txt. firmware/simulate.sh slow plays it. BOOP_DANCE=crank in front: with another dance than the Renegade
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { load, PAGES } from "../web/boop.js";
-import { NOW, QUIET, SAMPLE } from "./sample.mjs";
+import { DRAWING, NOW, QUIET, SAMPLE } from "./sample.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url)), folder = process.argv[2], tape = ["day", "start 7 " + NOW], AWAKE = 53.4, TALK = 57, ASLEEP = 82;
 const b = await load(readFileSync(join(here, "../web/boop.wasm"))), strips = {};
@@ -35,7 +35,8 @@ say({ t: "mode", name: "idle" }), call("loud", -1), what = "after the talk", run
 
 for (const name of PAGES.slice(1)) what = name, drag(250, 120, 110, 120, 4), run(2.5);
 what = "back to the face", drag(250, 120, 110, 120, 4), run(3);
-what = "dance", say({ t: "dance", name: "renegade", at: -1 }), run(12, 38), say({ t: "dance", name: "", at: 0 }), run(1);
+what = "dance", say({ t: "dance", name: process.env.BOOP_DANCE ?? "renegade", at: -1 }), run(12, 38), say({ t: "dance", name: "", at: 0 }), run(1);
+what = "drawing", say({ t: "drawing", lines: DRAWING }), run(12, 40), say({ t: "show", page: "Face" }), run(1);
 what = "panel", drag(160, 5, 160, 90, 4), run(1.5), drag(160, 200, 160, 120, 4), run(1.5);
 what = "falls asleep", call("dark", 1), run(16, AWAKE), what = "asleep", run(50, ASLEEP);
 mkdirSync(folder, { recursive: true }), writeFileSync(join(folder, "tape.txt"), tape.join("\n") + "\n");

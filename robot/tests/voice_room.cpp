@@ -257,7 +257,7 @@ int main()
     struct Head {                                                               // 50 steps a second, as on him
         Neck neck;
         int64_t now = 1000000000;
-        float yaw = 0, pitch = 0;
+        float yaw = 0, pitch = 0, home_yaw = 0, home_pitch = 0;
         Neck::When when = Neck::FREE;
         bool hand = false, often = true, loud = false;
         std::vector<std::pair<char, float>> did;                                // T or S, and when: seconds since the start of this wait
@@ -268,7 +268,7 @@ int main()
             for (int i = 0; i < int(seconds * 50); i++) {
                 now += 20000;
                 if (loud) neck.hears(now);
-                const auto does = neck.step(now, yaw, pitch, when, hand, hand ? 1000000 : 5000000, often);
+                const auto does = neck.step(now, yaw, pitch, when, hand, hand ? 1000000 : 5000000, often, home_yaw, home_pitch);
                 if (does != Neck::NOTHING) all += does == Neck::TURNS ? 'T' : 'S', did.push_back({all.back(), float(i + 1) * .02f});
             }
             return all;
@@ -434,6 +434,28 @@ int main()
         check("switched off in his settings: it only comes home, after the start and when somebody else has moved it", first == "T" && never.empty() && h.wait(10) == "T" && h.neck.yaw() == 0);
         h.neck.lost(), h.pitch = 5, h.when = Neck::THINKS;
         check("  also when he thinks just then", h.wait(10) == "T" && h.neck.yaw() == 0 && h.neck.pitch() == 0);
+    }
+    // ---------------------------------------------------------------- somebody is there, and he knows where (eyes.h)
+    {
+        Head h;
+        h.wait(20), h.home_yaw = h.yaw = 20, h.home_pitch = h.pitch = 8;
+        check("somebody sits beside him: his head turns there in one go", h.wait(8) == "T" && h.neck.yaw() == 20 && h.neck.pitch() == 8, h.neck.yaw());
+        h.home_yaw = h.yaw = 22, h.home_pitch = h.pitch = 9;
+        check("  and when they only lean over, his eyes are enough", h.wait(20).empty());
+        h.when = Neck::SPEAKS, h.loud = true, h.pitch = 1, h.wait(1);
+        h.when = Neck::LISTENS, h.loud = false, h.yaw = 0, h.pitch = 0;
+        check("he listens: he comes back to them, and not to the front", h.wait(2) == "T" && std::fabs(h.neck.yaw() - 22) < 4 && h.neck.pitch() == 9, h.neck.pitch());
+        h.when = Neck::FREE, h.yaw = 22, h.pitch = 9, h.wait(10), h.yaw = 29;
+        h.wait(1), h.yaw = 22;
+        check("a glance beside them is not a long look: he rests as long as always", h.wait(3).empty() && h.wait(4) == "T");
+    }
+    {
+        Head h;
+        h.wait(20), h.home_yaw = h.yaw = 40, h.wait(12);
+        h.home_yaw = h.yaw = -40;                                               // somebody else, on the other side of the table
+        const std::string all = h.wait(20);
+        const float rest = h.did.size() > 1 ? h.did[1].second - h.did[0].second : 0;
+        check("from one side to the other he goes in steps of 27 degrees at the most, with a rest between them", all == "TTT" && h.neck.yaw() == -40 && rest > 1.9f, rest);
     }
     return bad != 0;
 }

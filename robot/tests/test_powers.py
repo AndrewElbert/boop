@@ -137,6 +137,78 @@ async def tools():
     check("memory survives a restart", "lemon cake" in await p2.call("recall", {"about": "Maria"}) and len(c2.waiting()) == 1)
 
 
+async def sees():
+    """The tool for his camera: closed eyes, open eyes, a color, a portrait."""
+    from pretend_eyes import Sight
+    import eyes, practice
+    s, r, c, p = build()
+    e, said, drawn = p.eyes, [], []
+    ask = lambda what: p.call("look", {"what": what})
+
+    async def say(want, what):
+        text = await ask(what)
+        check("look %s: %s" % (what, want), all(w.lower() in text.lower() for w in want.split("|")) and len(text.encode()) <= 1000 and powers.TALKS.search(text) and re.search("short|few words", text), text)
+    e.missing = True
+    await say("don't work here", "see")
+    e.missing, e.light, e.heavy, e.show = False, Sight(), Sight(), lambda m: drawn.append(m) or True
+    e.watching = True
+    p.nerve.talk.append((time.time(), "heard", "Open your eyes, please!"))
+    e.able = False
+    await say("come with your next program", "open")
+    check("his program is older than his eyes: he promises nothing, and nothing is open", not e.may)
+    e.able = True
+    p.nerve.talk.clear()
+    await say("closed|nobody has allowed", "see")
+    await say("closed|nobody has allowed", "draw")
+    await say("nobody has asked", "open")                    # nothing was heard at all, and the cloud wants it all the same
+    p.nerve.talk.append((time.time(), "heard", "What does the weather look like?"))
+    await say("nobody has asked", "open")
+    check("he does not open his eyes by himself", not e.may)
+    p.nerve.talk.append((time.time(), "heard", "Boop, open your eyes!"))
+    await say("eyes are open|green dot|none leaves this home", "open")
+    check("now they are open", e.may and e.on)
+    who = [practice.Person(0, 3, 0.7, smile=1)]
+
+    async def look(want, patience=9.0):                      # as eyes.look does it, without a robot
+        if want == "color":
+            return {"picture": picture(light), "color": (200, 40, 30)}
+        raw = practice.picture(320, 240, who)
+        a = {"faces": [], "body": None} if not who else await real.ask(raw, 320, 240, ["faces", "face", "body"], patience=30)
+        return a and dict(a, picture=picture(light, raw), mirrored=False)
+    picture = lambda light, raw=b"": type("Picture", (), {"w": 320, "h": 240, "raw": raw, "light": light})
+    light, e.look = 120, look
+    await say("red (red 200, green 40, blue 30)", "color")
+    if eyes.HELPER.exists():
+        real = eyes.Helper(30)
+        await say("drawing them right now|never say how they look|nobody keeps", "draw")
+        check("a portrait goes to his screen: %d bytes" % len(json.dumps(drawn[-1:])), len(drawn) == 1 and drawn[0]["t"] == "drawing" and 300 < len(drawn[0]["lines"]) < 1300)
+        await say("drawing them", "a portrait of me")
+        e.show = lambda m: False
+        await say("stays empty", "draw")
+        real.close()
+    who = []
+    await say("no whole face|sit right in front", "draw")
+    light = 10
+    await say("too dark", "draw")
+    await say("too dark", "color")
+
+    async def nothing(want, patience=9.0):
+        return None
+    e.look = nothing
+    await say("no picture came", "draw")
+    await say("no picture came", "color")
+    p.pulse = {"dark": True}
+    await say("in the dark your eyes rest", "color")
+    p.pulse = {}
+    del e.look                                               # the real one again: no picture comes, and the answer is there before the cloud gives up
+    e.watching, begin = True, time.monotonic()
+    await say("no picture came", "color")
+    check("he does not wait for a picture for ever (%.1f s)" % (time.monotonic() - begin), time.monotonic() - begin < 5.5)
+    await say("no picture", "see")
+    await say("closed|look at nobody", "close")
+    check("and closed again", not e.may)
+
+
 async def patience():
     s, r, c, p = build()
     begin = time.monotonic()
@@ -183,9 +255,9 @@ async def online():
 
 async def main():
     global bad
-    parts, asked = {"tools": tools, "rings": rings, "patience": patience, "online": online}, sys.argv[1:]
+    parts, asked = {"tools": tools, "sees": sees, "rings": rings, "patience": patience, "online": online}, sys.argv[1:]
     if not asked:                                                                   # everything that needs no internet, side by side: each part waits a lot
-        jobs = [await asyncio.create_subprocess_exec(sys.executable, "-u", __file__, name, stdout=-1, stderr=-2) for name in ("tools", "rings", "patience")]
+        jobs = [await asyncio.create_subprocess_exec(sys.executable, "-u", __file__, name, stdout=-1, stderr=-2) for name in ("tools", "sees", "rings", "patience")]
         for job, (text, _) in zip(jobs, await asyncio.gather(*(j.communicate() for j in jobs))):
             print(text.decode().replace("ALL GOOD\n", ""), end="")
             bad += job.returncode != 0

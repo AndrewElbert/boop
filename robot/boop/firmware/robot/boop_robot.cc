@@ -24,6 +24,7 @@
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/idf_additions.h"
+#include "eyes.h"
 #include "guard.h"
 #include "hal/board/hal_bridge.h"
 #include "hal/hal.h"
@@ -121,8 +122,8 @@ void tell_mac(const char* kind, const char* text)                              /
 struct Robot : boop::Body {
     std::atomic<int> lamp{-1};
     std::atomic<Ink> left{0}, right{0};
-    std::atomic<float> yaw{0}, pitch{0};
-    std::atomic<bool> dances{false};
+    std::atomic<float> yaw{0}, pitch{0}, home_yaw{0}, home_pitch{0};
+    std::atomic<bool> dances{false}, open{false};           // open: his eyes, as they are on the screen
 
     void send(const char* json) override
     {
@@ -177,7 +178,7 @@ struct Robot : boop::Body {
         return uint32_t(t);
     }
 
-    void pose(const boop::Stance& s, bool d) override { left = s.left, right = s.right, yaw = s.yaw, pitch = s.pitch, dances = d; }
+    void pose(const boop::Stance& s, bool d) override { left = s.left, right = s.right, yaw = s.yaw, pitch = s.pitch, home_yaw = s.home_yaw, home_pitch = s.home_pitch, open = s.open, dances = d; }
 } robot;
 
 struct Cable : boop::Doorman {
@@ -205,12 +206,23 @@ struct Cable : boop::Doorman {
             Application::GetInstance().GetAudioService().Patience(now.patience[0], now.patience[1], now.patience[2]);
             return true;
         }
+        if (t && !strcmp(t, "sees")) { eyes.answer(m); return false; }          // his face wants to know that, too
+        if (t && !strcmp(t, "eyes")) { eyes.rules(m); return false; }
+        if (t && !strcmp(t, "sign") && (talking() == kDeviceStateSpeaking || talking() == kDeviceStateNotifying)) {
+            const char* name = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(m, "name"));
+            if (name && !strcmp(name, "palm")) robot.listen(false);             // an open hand before his face: he stops talking, as if somebody had touched him
+            return false;
+        }
         if (!t || strcmp(t, "closer")) return false;
         int every, minutes;
         boop::closer(m, every, minutes);
         often_until = 0, often = every, often_until = now_us() + minutes * MINUTE;
         return true;
     }
+    bool slice(boop::Slice& p) override { return eyes.slice(p); }                  // see eyes.h
+    void sent(int us) override { eyes.sent(us); }
+    int pause() override { return eyes.pause(); }
+    void gone() override { eyes.gone(); }
 } cable;
 
 void draw(lv_timer_t*)                                                          // in LVGL's task, which holds its lock
@@ -234,6 +246,9 @@ bool arrived(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t*, void* di
 }
 
 // ---------------------------------------------------------------- the body, 50 times a second
+struct { float yaw = 0, pitch = 0; int64_t there = 0; } head;                   // where it is or turns to, in degrees, and when it stands still there. For his camera
+void moves(int64_t now, float yaw, float pitch, int64_t so_long) { head.yaw = yaw, head.pitch = pitch, head.there = now + so_long; }
+
 Neck neck;
 void move_head(int64_t now)                                                     // the eyes are quick, the head comes after them: not for every glance, and slowly
 {
@@ -243,26 +258,36 @@ void move_head(int64_t now)                                                     
     if (robot.dances) {                                                         // the music is louder than his neck, and nobody talks to him: so it goes with the beat, and not with the ear. In half a minute it is over
         const auto go = [](stackchan::motion::Servo& motor, float to, float& was) { if (fabsf(to - was) >= 1) motor.moveWithSpringParams(int(to * 10), SNAP * SNAP, 2 * SNAP), was = to; };
         if (level) go(motion.yawServo(), -fmaxf(-25, fminf(25, robot.yaw)), side), go(motion.pitchServo(), HOME_PITCH + fmaxf(-8, fminf(14, robot.pitch)), up);
-        neck.lost();                                                            // and then it comes home
+        neck.lost(), head.there = now + 3 * SECOND;                             // and then it comes home
         return;
     }
     side = up = 1000;                                                           // nobody knows it any more when the next dance begins
-    if (now < head_free) { neck.lost(); return; }                               // wherever it looks then, afterwards it comes back
-    const float yaw = dark ? 0 : fmaxf(-15, fminf(15, robot.yaw)), pitch = fmaxf(-12, fminf(12, robot.pitch)) + (hand ? 4 : 0);        // against the hand that pets it
+    if (now < head_free) { neck.lost(), head.there = now + 3 * SECOND; return; }                // wherever it looks then, afterwards it comes back
+    const float home_yaw = dark || !level ? 0 : float(robot.home_yaw), home_pitch = dark || !level ? 0 : float(robot.home_pitch);
+    const float yaw = dark ? 0 : fmaxf(home_yaw - 15, fminf(home_yaw + 15, robot.yaw)), pitch = fmaxf(-12, fminf(home_pitch + 12, robot.pitch)) + (hand ? 4 : 0);          // against the hand that pets it
     const DeviceState s = talking();
     const auto when = !ready ? Neck::BUSY : s == kDeviceStateIdle ? Neck::FREE : s == kDeviceStateSpeaking ? Neck::SPEAKS : s != kDeviceStateListening ? Neck::BUSY
                     : shown == THINKS && !guessed ? Neck::THINKS : Neck::LISTENS;                       // guessed: maybe somebody only takes a breath, and then his neck stays quiet
-    const auto does = neck.step(now, yaw, pitch, when, hand, hand ? SECOND : dark ? 10 * SECOND : REST[level], level > 0);
-    if (does == Neck::STOPS) { motion.stop(); ESP_LOGI(TAG, "somebody is there: his head holds still"); return; }
+    const auto does = neck.step(now, yaw, pitch, when, hand, hand ? SECOND : dark ? 10 * SECOND : REST[level], level > 0, home_yaw, home_pitch);
+    if (does == Neck::STOPS) {
+        const int side = motion.yawServo().getCurrentAngle(), up = motion.pitchServo().getCurrentAngle();                     // motion.stop() asks both of them, too, and every question takes a while
+        motion.yawServo().move(side), motion.pitchServo().move(up);
+        moves(now, -float(side) / 10, float(up) / 10 - HOME_PITCH, SECOND / 2);
+        ESP_LOGI(TAG, "somebody is there: his head holds still");
+        return;
+    }
     if (does != Neck::TURNS) return;
-    const auto turn = [](stackchan::motion::Servo& motor, float to) {           // the motors count in tenths of a degree
+    float slowest = 5;
+    const auto turn = [&slowest](stackchan::motion::Servo& motor, float to) {   // the motors count in tenths of a degree
         const Spring k = Neck::spring(to - float(motor.getCurrentAngle()) / 10);
+        slowest = fminf(slowest, k.damping / 2);
         motor.moveWithSpringParams(int(to * 10), k.stiffness, k.damping);
     };
     if (neck.side()) turn(motion.yawServo(), -neck.yaw());                      // for the motor, plus is its own right
     if (neck.up()) turn(motion.pitchServo(), HOME_PITCH + neck.pitch());
+    moves(now, neck.yaw(), neck.pitch(), int64_t(5.5f / slowest * SECOND));     // then less than half a degree is left
     static const char* const WHEN[] = {"free", "he thinks", "he speaks", "he listens", "busy"};
-    if (when != Neck::FREE || Neck::far(yaw, pitch)) ESP_LOGI(TAG, "his head: %d to the side, %d up, %s", int(neck.yaw()), int(neck.pitch()), WHEN[when]);          // not every glance: a line costs time
+    if (when != Neck::FREE || Neck::far(yaw - home_yaw, pitch - home_pitch)) ESP_LOGI(TAG, "his head: %d to the side, %d up, %s", int(neck.yaw()), int(neck.pitch()), WHEN[when]);          // not every glance: a line costs time
 }
 
 void shine(int64_t now)                                                         // the lights on the body
@@ -283,6 +308,18 @@ void shine(int64_t now)                                                         
     if (l == r) { GetHAL().showRgbColor(uint8_t(l >> 16), uint8_t(l >> 8), uint8_t(l)); return; }
     for (int i = 0; i < 12; i++) { const uint32_t c = i < 6 ? l : r; GetHAL().setRgbColor(uint8_t(i), uint8_t(c >> 16), uint8_t(c >> 8), uint8_t(c)); }          // the first six are the left ones, as M5Stack says it of his eyes, too: for who looks at him
     GetHAL().refreshRgb();
+}
+
+void look(int64_t now)                                                          // his camera has to know how his body is, and his screen what his camera does
+{
+    static int told[4] = {};
+    const bool talks = talking() != kDeviceStateIdle;
+    eyes.body(head.yaw, head.pitch, now > head.there, robot.open && !dark && !robot.dances, talks);
+    const int is[4] = {int(lroundf(head.yaw)), int(lroundf(head.pitch)), eyes.looking(), eyes.covered()};
+    if (!memcmp(told, is, sizeof is)) return;
+    char t[80];
+    snprintf(t, sizeof t, "{\"t\":\"body\",\"yaw\":%d,\"pitch\":%d,\"looks\":%d,\"covered\":%d}", is[0], is[1], is[2], is[3]);
+    if (device.load()->news(t)) memcpy(told, is, sizeof is);
 }
 
 void lamp()                                                                     // behind the screen. M5Stack's software knows 9 steps, and every one of them is a message to the power chip
@@ -424,19 +461,21 @@ void pulse(int64_t now)                                                         
     TaskHandle_t others[Device::BESIDE];
     for (int i = 0; i < Device::BESIDE; i++) others[i] = xTaskGetHandle(OTHERS[i]);
     device.load()->beside(others);
-    char steps[96] = "", voice[224], tight[96] = "";
+    char steps[96] = "", voice[224], tight[96] = "", seen[64] = "";
     voice_text(voice, sizeof voice);
     const Breath::Minute m = tightest();
     if (const int(&t)[Breath::WHO] = m.tight; t[0] >= 0) snprintf(tight, sizeof tight, ",\"tired\":%d,\"tight\":[%d,%d,%d,%d,%d,%d,%d,%d]", m.out, t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7]);
+    const Eyes::Count c = eyes.count();
+    snprintf(seen, sizeof seen, ",\"eyes\":[%d,%d,%d,%d,%d,%d]", c.looks, c.sent, c.failed, c.slowest, c.late, c.strip);                  // always, also when they are closed: that is how the Mac knows that this program has eyes
     if (!told) snprintf(steps, sizeof steps, ",\"steps\":[%d,%d,%d,%d,%d,%d]", int(free_at[START]), int(free_at[DISPLAY]), int(free_at[SCREENS]), int(free_at[WIFI]), int(free_at[VOICE]), int(free_at[LINE]));
     snprintf(text, ROOM,
              "{\"do\":\"pulse\",\"build\":\"%s\",\"up\":%d,\"why\":\"%s\",\"crashes\":%d,\"seconds\":%d,\"mode\":\"%s\",\"pictures\":%d,\"work\":%d,\"worst\":%d,\"own\":%d,\"thief\":\"%s\",\"took\":%d,\"page\":\"%s\",\"touches\":%d,\"answer\":%d,\"slowest\":%d,\"lost\":%d,\"stuck\":%d,"
-             "\"inside\":%d,\"lowest\":%d,\"dma\":%d,\"dma_low\":%d,\"block\":%d,\"outside\":%d,\"stacks\":[%d,%d,%d,%d,%d,%d,%d],\"load\":[%d,%d,%d,%d,%d,%d],\"saves\":%d,\"battery\":%d,\"plugged\":%s,\"wifi\":%d,\"channel\":%d,\"light\":%d,\"dark\":%s,\"cost\":%d,\"tuned\":%s%s%s%s}",
+             "\"inside\":%d,\"lowest\":%d,\"dma\":%d,\"dma_low\":%d,\"block\":%d,\"outside\":%d,\"stacks\":[%d,%d,%d,%d,%d,%d,%d],\"load\":[%d,%d,%d,%d,%d,%d],\"saves\":%d,\"battery\":%d,\"plugged\":%s,\"wifi\":%d,\"channel\":%d,\"light\":%d,\"dark\":%s,\"cost\":%d,\"tuned\":%s%s%s%s%s}",
              guard::build(), int(now / SECOND), guard::reason(), guard::crashes(), seconds, MODES[p.mode], p.pictures, p.average, p.worst, p.own, p.thief < 0 ? "" : OTHERS[p.thief], p.took, boop::ABOUT[p.page].name, p.touches, p.answer, p.slowest, p.lost, p.stuck,
              inside(), int(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)),
              int(heap_caps_get_free_size(MALLOC_CAP_DMA)), int(heap_caps_get_minimum_free_size(MALLOC_CAP_DMA)), int(heap_caps_get_largest_free_block(MALLOC_CAP_DMA)),          // what the Wi-Fi and the display can use. 8 kB of the memory inside are too slow for them
              int(heap_caps_get_free_size(MALLOC_CAP_SPIRAM)), left("taskLVGL"), left("line"), left(nullptr), left("main"), left("opus_codec"), left("audio_input"), left("audio_output"), load[0], load[1], load[2], load[3], load[4], load[5], int(saves.available_entries), battery, discharging ? "false" : "true",
-             router.rssi, router.primary, eye.bright(), dark ? "true" : "false", cost, tuned ? "true" : "false", voice, tight, steps);
+             router.rssi, router.primary, eye.bright(), dark ? "true" : "false", cost, tuned ? "true" : "false", voice, tight, seen, steps);
     if (line->send(text) && free_at[VOICE]) told = true;                        // without the cloud the voice comes late: then they come again
     last = now, cost = int(now_us() - begin);
 }
@@ -482,7 +521,7 @@ void every_second(int64_t now)
     const int wifi = int(GetHAL().getWifiStatus());
     if (const int64_t until = line_until; until && now > until) line_until = 0, device.load()->tell("state", "text", plain());
     if (wifi && !network) network = true, reached(WIFI), GetHAL().startSntp();  // the right time, also when the cloud is away
-    if (wifi && !knocks && (!guard::careful() || now > 10 * MINUTE)) knocks = true, line->begin(*device, cable, home);         // not earlier: without a network its first call would be a crash. After many crashes the Mac waits outside for a while
+    if (wifi && !knocks && (!guard::careful() || now > 10 * MINUTE)) knocks = true, eyes.begin(hal_bridge::board_get_camera()), line->begin(*device, cable, home);         // not earlier: without a network its first call would be a crash. After many crashes the Mac waits outside for a while
     tell_self(wifi);
     const bool is_dark = napping || (eye.works() ? eye.dark() : night());
     if (is_dark != dark) dark = is_dark, device.load()->dark(is_dark);
@@ -560,6 +599,7 @@ void update()
         if (on()) move_head(now), shine(now);
     }
     if (!on()) return;
+    look(now);
     lamp();
     stop_talking(now);
     tell_state(now);

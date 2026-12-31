@@ -4,6 +4,8 @@ data/
 __pycache__/
 Beep Robot.app/
 Boop Monitor.app/
+Boop Listens.app/
 app/player
 app/speaker
 app/spotify
+app/eyes

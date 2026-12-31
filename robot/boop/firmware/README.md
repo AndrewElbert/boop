@@ -9,7 +9,7 @@ cloud, the camera and the motors stay M5Stack's. They publish their source (MIT 
 
 | Command | What it does |
 | --- | --- |
-| `./test.sh` | **before a program goes on the robot:** builds it and plays all four tests below, about seven minutes. It notes that they were good, and `robot trial program` asks for that note |
+| `./test.sh` | **before a program goes on the robot:** plays the driver of his camera (`tests/test_camera.py`), builds the program and plays all tests below, about eight minutes. It notes that they were good, and `robot trial program` asks for that note |
 | `./build.sh` | builds the program. The first time about 15 minutes, later one or two |
 | `./simulate.sh` | the screens on a simulated chip: every picture must be the same as in the browser |
 | `./simulate.sh alive` | everybody talks at once, with a pretend Mac at the other end of a real line |
@@ -83,6 +83,7 @@ As in the original: volume 0 silences alarms, too, and a reminder that the AI pu
 | `robot/voice.h`, `robot/bridge.h` | how many pieces of his voice wait before he begins, and the sound that goes over a missing one: see "His voice" |
 | `robot/called.h` | the last two seconds of what he hears: does somebody who called him go on speaking? See "His voice", 13 |
 | `robot/room.h`, `robot/neck.h` | is something to be heard in the room, and when and how fast may his head turn? See "His voice", 14 |
+| `robot/eyes.h`, `robot/sight.h` | his camera, when he may look: small pictures for the Mac, made while they arrive. See [../../docs/eyes.md](../../docs/eyes.md) |
 | `robot/clean.h` | takes the hum of the room out of what the cloud gets. See "His voice", 16 |
 | `robot/hum.h` | he notices when somebody stops talking, also where something hums. See "His voice", 15 |
 | `robot/quick_line.cc` | opens the lines of M5Stack's program quicker |
@@ -175,12 +176,12 @@ have to be in there:
 - Packets that wait for their turn lie in the big memory, so there may be many of them (`settings.defaults`).
 - M5Stack's two tables for random numbers, 5 kB, come only when its menu needs them (`stackchan.patch`).
 - What only a flash chip with eight wires needs, 3 kB, is out (`settings.defaults`). Boop's has four.
-- The camera's driver keeps two strips of a picture in there all day, for a photo now and then: 15 kB since December 29, 30 before (`settings.defaults`). The count of the build does not see them.
+- The camera's driver keeps two strips of a picture in there all day, whether anybody looks or not: 7.5 kB since the last night of December, 15 before, 30 as M5Stack had it (`settings.defaults`). The count of the build does not see them.
 
 Two things went the other way, because they make every picture quicker:
 
 - The two strips that go to the display hold 20 rows instead of 10: 25.6 kB (`buffer_size` in `stackchan_display.cc`).
-- 27.0 kB of code, the 109 functions that paint most, run from the fast memory (`hot.lf`). Does he have too little of it one day? `tools/hot.py make <build> 16` gives back 11 kB and costs him about 6 % of the time for a picture.
+- 30.0 kB of code, the 120 functions that paint most, run from the fast memory (`hot.lf`). Does he have too little of it one day? `tools/hot.py make <build> 16` gives back 14 kB and costs him about 8 % of the time for a picture. Has somebody changed how things are painted? Make the list anew, or the new functions wait for the big memory and nobody says so.
 
 **But what lies idle helps nobody.** On December 29, with everything running, 114 kB were free (c99bfbd). The filter for his own voice has 41 of them now, see above. Before you give something else a place in there, look at `lowest` after a day with talks in it: 25 kB have to be left.
 
@@ -275,6 +276,7 @@ line to the cloud is a WebSocket, the cloud can't call him between two talks; no
 3. From then on it finds the Mac by its name, or by its last address, and tries again by itself.
 4. The messages are the ones of the preview (`../src/read.cpp`, `../../panel.py`). In addition the robot tells how the talk goes (`felt`) and once a
    minute how it feels (`pulse`).
+   With open eyes he also sends pictures, in parts of 5.7 kB as binary messages, whenever the line has nothing else to say (`Slice` in `components/boop/line.h`). With its heads a part fills four packets, and that is all that finds room on its way out. `eyes`, `sees` and `sign` come back ([../../docs/eyes.md](../../docs/eyes.md)).
 5. Two messages are for the robot itself, not for its screens. Both live only in the memory: after a restart everything is as built.
    - `{"t":"tune","light":[50,150],"share":[62,45,85],"step":[30,20,66],"patience":[600,0,0]}`: the limits for dark and light; how many percent of the time
      the screen may take (usually, in a talk, while a page moves); how many milliseconds are at least between two pictures (usually, under a finger,
@@ -298,6 +300,7 @@ What some fields of the pulse mean (all of them: `pulse()` in `robot/boop_robot.
 | `tuned` | true while the Mac has changed a number |
 | `load` | who had the chip since the last pulse, in thousandths of the time: the screen, the listener (with the microphone since December 30, before that with the screen), nobody (the half of the screen), the microphone, nobody (the other half), the body (the half of the screen) |
 | `tight`, `tired` | the half second since the last pulse in which the first core had the least time left, in percent: nobody, microphone, main, Wi-Fi, net, timers, `line`, the listener (small sounds until December 30). And how often the guard had to help (`robot/breath.h`) |
+| `eyes` | his camera since the last pulse: how often he looked, how many pictures he sent, how many did not come, the longest time from the wish to the picture in ms, how many strips of a picture he read too late, and the longest time for one of them in µs. Only when he looked |
 | `cost` | microseconds that making the last pulse took |
 
 Without the Mac everything stays usable: the face, talking, timers that were already set, and the old news with their time.

@@ -1,7 +1,7 @@
-// steps.h - what Boop dances: the steps of both dances, pose by pose. How he does them stands in dance.cpp, the only file that needs this one.
+// steps.h - what Boop dances: the steps of his three dances, pose by pose. How he does them stands in dance.cpp, the only file that needs this one.
 //
 // One line is one pose, and it begins with the count at which he has to be in it: 1, 2, 3 ... are the beats of the song as dancers count them, and 1.5 is the moment between two of them.
-// The steps were read off videos, picture by picture: for the Renegade the version that TikTok knows, for Corvette Corvette the one of the man who made it up.
+// The steps were read off videos, picture by picture: for the Renegade the version that TikTok knows, for Corvette Corvette and Crank That the ones of the men who made them up.
 // He has a very big head and short arms, so a hand that is "in front of the chin" at a dancer is a bit lower or further out here. What has to be right is the moment, the side and the shape.
 #pragma once
 #include "stage.h"
@@ -13,10 +13,12 @@ namespace {
 // Everything is measured in units of him: standing he is 100 high. (0, 0) is the middle of his hips, and y goes down.
 enum Glove : uint8_t { FIST, OPEN, FLAT, PEACE, BEAK, PAW };                    // PEACE: two fingers up. BEAK: thumb and fingers shut, like a mouth. PAW: it hangs from the wrist
 enum Way : uint8_t { HIT, GLIDE };                                              // he snaps into the pose, and swings back a little after the count; or he flows into it
-enum Extra : uint8_t { PLAIN = 0, LEFT = 1, RIGHT = 2, CLAP = 4,                // small lines fly away from the hand on this side, or from between his hands
+enum Extra : uint16_t { PLAIN = 0, LEFT = 1, RIGHT = 2, CLAP = 4,                // small lines fly away from the hand on this side, or from between his hands
                        WHEEL = 8, DICE = 16, THROW = 32,                        // he has a steering wheel in his hands, two dice in the one on the right, and he throws them
-                       BLOW_LEFT = 64, BLOW_RIGHT = 128 };                      // stars fly off the palm on this side
+                       BLOW_LEFT = 64, BLOW_RIGHT = 128,                        // stars fly off the palm on this side
+                       CAPE = 256 };                                            // he can fly
 constexpr Eyes WINK = Eyes(SUNGLASSES + 1);                                     // one eye open, and the other one shut
+constexpr Eyes SHADES = Eyes(SUNGLASSES + 2);                                   // white glasses, and somebody has written his name on them
 struct Hand {
     float x, y;                                                                 // from the middle between his shoulders
     Glove glove = FIST;
@@ -26,7 +28,12 @@ struct Hand {
     bool behind = false;                                                        // behind his head and his body
 };
 struct Stand { float x = 0, down = 0, lean = 0, tilt = 0, turn = 0, bow = 0; }; // his hips to the side; how deep he is in his knees; degrees that the body and the head lean to the right; -1: the body stands sideways, its front to the left; 1: he bends forward, to us
-struct Feet { float a = -9, b = 9, up = 0; };                                   // up: so high is the foot on the right in the air
+struct Feet {
+    float a = -9, b = 9;                                                        // where they stand. a > b: his legs are crossed
+    float up = 0, up_a = 0;                                                     // so high is the foot on the right in the air, and the one on the left
+    float jump = 0;                                                             // on the way to this pose he jumps so high, with both feet
+    int front = 1;                                                              // which leg is in front when they meet: 1 the one on the right, -1 the one on the left
+};
 struct Key {
     float at, takes;                                                            // at this count he has to be there, and so many counts the way takes
     Way way;
@@ -39,7 +46,7 @@ struct Key {
     Feet feet = {};
     float shake_x = 0, shake_y = 0, shakes = 0;                                 // while he holds the pose the hand on the right goes round: so wide, so high, so many times in a count
 };
-struct Part { float at; Ink stage, light; float bounce = 1; };                  // from this count on the stage and his lights have these colors, and so much the beat moves him: his knees, and the light on his body when the bass hits
+struct Part { float at; Ink stage, light; float bounce = 1, climbs = 0; };      // from this count on the stage and his lights have these colors, and so much the beat moves him: his knees, and the light on his body when the bass hits. For so many counts that light gets brighter and brighter
 
 // ---------------------------------------------------------------- the Renegade: 149 beats a minute, 37 counts
 constexpr Key RENEGADE_KEYS[] = {
@@ -188,6 +195,118 @@ constexpr Key CORVETTE_KEYS[] = {
 };
 constexpr Part CORVETTE_PARTS[] = {{-99, 0x4C1420, 0xFF5A5A}, {6.5f, 0x1F2C54, 0x7FC4FF}, {9, 0x6A3218, 0xFFB65C}, {12.8f, 0x3C1D5E, 0xC79BFF}, {18.3f, 0x0E4A36, 0x7DFFB4}, {20.3f, 0x0E4A36, 0x7DFFB4, .1f},
     {26.8f, 0x141C3C, 0x8FA8FF, .15f}, {30.6f, 0x5A1224, 0xFF6464, .7f}};
+
+// ---------------------------------------------------------------- Crank That: 140 beats a minute, 64 counts and a last pose
+// The song is from 2007. The man who sings it made up the dance with his friends, and he showed it himself in a video. These are his steps, and on his side: the first half goes to the right.
+// After 32 counts all of it comes once more as in a mirror, so only one half stands here, and the compiler makes the other one out of it. Only the crossed jump is the same both times.
+constexpr Hand across(Hand h) { h.x = -h.x, h.turn = -h.turn; return h; }
+constexpr Key in_mirror(const Key& k, float later, float from)                   // from: where he stands when the other half begins. It brings him back to 0
+{
+    Key o = k;
+    o.at = k.at + later, o.a = across(k.b), o.b = across(k.a), o.yaw = -k.yaw;
+    o.stand.x = from - k.stand.x, o.stand.lean = -k.stand.lean, o.stand.tilt = -k.stand.tilt, o.stand.turn = -k.stand.turn;
+    o.feet = {from - k.feet.b, from - k.feet.a, k.feet.up_a, k.feet.up, k.feet.jump, -k.feet.front};
+    if (k.feet.a > k.feet.b && k.stand.turn == 0 && k.feet.up == 0) o.feet = {from + k.feet.a, from + k.feet.b, 0, 0, k.feet.jump, k.feet.front};                 // the crossed jump: the same foot is in front
+    o.extra = (k.extra & ~(LEFT | RIGHT)) | (k.extra & LEFT ? RIGHT : 0) | (k.extra & RIGHT ? LEFT : 0);
+    return o;
+}
+template <int N> struct Keys { Key k[N]; };
+template <int A, int B, int C> constexpr Keys<A + 2 * B + C> both_sides(const Key (&begin)[A], const Key (&side)[B], float later, float from, const Key (&end)[C])
+{
+    Keys<A + 2 * B + C> all{};
+    for (int i = 0; i < A; i++) all.k[i] = begin[i];
+    for (int i = 0; i < B; i++) all.k[A + i] = side[i], all.k[A + B + i] = in_mirror(side[i], later, from);
+    for (int i = 0; i < C; i++) all.k[A + 2 * B + i] = end[i];
+    return all;
+}
+constexpr Key CRANK_BEGIN[] = {
+    {-10, 1, GLIDE, {-22, 22}, {22, 22}, {}, 0, -1, SHADES, 0, PLAIN, {-12, 12}},                                                                     // the song has begun. His arms hang, and he is cool about it
+    {-9, .8f, GLIDE, {-19, 20}, {0, 14}, {-1, 3, -1, 0, -.35f}, -10, 0, SHADES, 0, PLAIN, {-12, 12}},                                                 //           both hands swing over to one side,
+    {-8, .8f, GLIDE, {-22, 24, OPEN}, {26, 20, OPEN}, {}, 0, -2, SHADES, 0, PLAIN, {-12, 12}},
+    {-7, .5f, HIT, {-31, 14, OPEN}, {32, 22, OPEN}, {4, 7, 8, 3}, 14, -4, SHADES, 0, RIGHT, {-12, 14, 0, 4}},                                         // a finger snap in the song, and he leans on it: to the right,
+    {-6, .8f, GLIDE, {-22, 24}, {22, 22}, {0, 0, 1}, 5, 0, SHADES, 0, PLAIN, {-12, 12}},
+    {-5, .8f, GLIDE, {0, 14}, {19, 20}, {1, 3, 1, 0, .35f}, 12, 0, SHADES, 0, PLAIN, {-12, 12}},
+    {-4, .8f, GLIDE, {-26, 20, OPEN}, {22, 24, OPEN}, {}, 0, -2, SHADES, 0, PLAIN, {-12, 12}},
+    {-3, .5f, HIT, {-32, 22, OPEN}, {31, 14, OPEN}, {-4, 7, -8, -3}, -14, -4, SHADES, 0, LEFT, {-14, 12, 4}},                                         //           to the left,
+    {-2, .8f, GLIDE, {-22, 22}, {22, 24}, {0, 0, -1}, -5, 0, SHADES, 0, PLAIN, {-12, 12}},
+    {-1, .8f, GLIDE, {-19, 20}, {0, 14}, {-1, 3, -1, 0, -.35f}, -12, 0, SHADES, 0, PLAIN, {-12, 12}},
+    {0, .8f, GLIDE, {-22, 24, OPEN}, {26, 20, OPEN}, {}, 0, -2, SHADES, 0, PLAIN, {-12, 12}},
+    {1, .5f, HIT, {-31, 14, OPEN}, {32, 22, OPEN}, {4, 7, 8, 3}, 14, -4, SHADES, .3f, RIGHT, {-12, 14, 0, 4}},                                        //           and once more to the right. That is count 1, and a call in the song climbs and climbs
+};
+constexpr Key CRANK_SIDE[] = {
+    {1.5f, .45f, GLIDE, {-22, 25, OPEN}, {22, 25, OPEN}, {0, 2}, 3, -2, SHADES, 0, PLAIN, {-12, 12}},                                                 // the crossed jump: the arms hang,
+    {2, .4f, HIT, {-30, 21, OPEN}, {30, 20, OPEN}, {0, 11}, 0, -7, SHADES, .4f, PLAIN, {-20, 17}},                                                    //           deep down, with a wide step,
+    {2.35f, .3f, GLIDE, {-39, -6, OPEN}, {39, -4, OPEN}, {0, -3}, 0, 4, SHADES, .4f, PLAIN, {-19, 16}},                                               //           the arms fly up,
+    {3, .6f, GLIDE, {-37, -18, OPEN}, {37, -17, OPEN}, {-1, 6}, 0, -5, SHADES, .4f, PLAIN, {8, -10, 0, 0, 13, -1}},                                   //           he jumps, and lands with crossed legs
+    {3.55f, .35f, GLIDE, {-43, -15, OPEN}, {44, -8, OPEN}, {-2, -2}, 0, 2, SHADES, 0, PLAIN, {8, -10, 0, 0, 0, -1}},
+    {4, .5f, GLIDE, {-47, -3, OPEN}, {49, 3, OPEN}, {-2, 7}, 0, -6, SHADES, .2f, PLAIN, {-19, 16, 0, 0, 8}},                                          //           jumps again, and lands wide
+    {4.55f, .4f, GLIDE, {-38, 12, OPEN}, {38, 14, OPEN}, {-3, 1, -2, -2}, -4, -4, SHADES, 0, PLAIN, {-14, 4, 10, 0, 0, -1}},                          // one foot comes up behind the other leg,
+    {4.92f, .36f, HIT, {-26, 23, FLAT, .4f, -35}, {35, 16, OPEN}, {-2, 2, -8, -6}, -12, -8, SHADES, 0, LEFT, {-1, -20, 14, 0, 0, -1}},                //           and the hand over there touches it
+    {5.65f, .35f, GLIDE, {-23, 25, OPEN}, {32, 20, OPEN}, {-3, 1}, 2, -2, SHADES, 0, PLAIN, {-14, 4, 5, 0, 0, -1}},
+    {6, .4f, GLIDE, {-27, 24}, {36, 20}, {-4, 1, 0, 0, .2f}, 8, -1, SHADES, 0, PLAIN, {-17, 9}},                                                      // a cool walk on the spot, and he turns to the right: arms low,
+    {6.5f, .5f, GLIDE, {-13, 20}, {33, 5}, {-4, 1, 0, 0, .35f}, 14, 1, SHADES, .4f, PLAIN, {-17, 9}},                                                 //           one swings up,
+    {7, .5f, GLIDE, {-3, 25}, {28, 17}, {-4, 5, 0, 0, .5f}, 20, -2, SHADES, 0, PLAIN, {-18, 11}},
+    {7.5f, .5f, GLIDE, {-4, 20}, {35, 4}, {-4, 0, 0, 0, .5f}, 20, 1, SHADES, 0, PLAIN, {-18, 11}},                                                    //           and once more,
+    {8, .5f, GLIDE, {-9, 26}, {33, 16}, {-4, 5, 0, 0, .5f}, 20, -2, SHADES, 0, PLAIN, {-18, 12}},
+    {8.5f, .45f, GLIDE, {-13, 23}, {31, 14}, {-4, 2, -2, -2, .5f}, 20, 1, SHADES, 0, PLAIN, {-17, 12, 2}},                                            // he sits back, one foot comes up,
+    {9, .38f, HIT, {-9, 16}, {34, 6}, {-7, 10, -11, -6, .5f}, 23, 8, SHADES, 0, LEFT | RIGHT, {-19, 10, 8}},                                          //           and he snaps his fingers with the song
+    {9.55f, .45f, GLIDE, {-2, 23}, {28, 17}, {-4, 0, -1, 0, .5f}, 23, 0, SHADES, 0, PLAIN, {-19, 10, 2}},
+    {10, .45f, GLIDE, {5, 19, OPEN}, {32, 11, OPEN}, {-1, 2, 5, 0, .5f}, 23, 0, SHADES, 0, PLAIN, {-21, 9}},                                          // both arms push to the right,
+    {10.55f, .45f, GLIDE, {8, 20, OPEN}, {32, 13, OPEN}, {0, 5, 7, 2, .6f, .1f}, 23, -4, SHADES, 0, PLAIN, {-6, -2, 0, 5, 0, -1}},                    //           a foot goes over there,
+    {11, .35f, HIT, {11, 23, OPEN}, {34, 15, OPEN}, {1, 9, 11, 4, .6f, .2f}, 23, -8, SHADES, 0, PLAIN, {19, -8, 0, 1, 0, -1}},                        //           taps, far across,
+    {11.6f, .5f, GLIDE, {11, 25, OPEN}, {35, 12, OPEN}, {1, 13, 13, 4, .6f, .25f}, 23, -8, SHADES, 0, PLAIN, {19, -8, 0, 0, 0, -1}},                  //           stays there while he goes deeper,
+    {12, .35f, HIT, {11, 25, OPEN}, {33, 9, OPEN}, {0, 10, 9, 4, .5f, .2f}, 19, -8, SHADES, 0, PLAIN, {-13, 1, 0, 1, 0, -1}},                         //           and taps once more on its own side
+    {12.55f, .45f, GLIDE, {4, 18, FLAT}, {25, 19, FLAT}, {0, 1, 5, 2, .5f, .1f}, 19, -3, SHADES, 0, PLAIN, {-9, 4, 0, 8, 0, -1}},                     // he comes up tall, a knee, too,
+    {13, .35f, HIT, {2, 28, FLAT, .5f}, {24, 22}, {1, 2, 7, 4, .6f, .15f}, 19, -8, SHADES, .4f, LEFT, {-6, 5, 0, 17, 0, -1}},                         //           and he slaps it
+    {13.5f, .5f, GLIDE, {9, 25, OPEN}, {28, 18, OPEN}, {2, 9, 10, 3, .6f, .2f}, 19, -3, SHADES, 0, PLAIN, {-15, 1, 0, 6, 0, -1}},                     // down into the other one,
+    {14, .5f, GLIDE, {22, 6, FLAT}, {34, 4, FLAT}, {4, 0, 12, 3, .6f, .1f}, 23, 2, SHADES, 0, PLAIN, {-18, 5, 0, 7}},                                 // the hero: both arms swing to the front,
+    {14.5f, .5f, GLIDE, {22, -8, FLAT}, {28, -9, FLAT}, {7, 1, 15, 3, .6f, .1f}, 23, 2, SHADES, 0, PLAIN, {-15, 14, 4}},                              //           palms together, and one long step,
+    {15, .35f, HIT, {38, -5, FLAT}, {47, -6, FLAT}, {10, 5, 20, 4, .6f, .1f}, 23, 6, OPEN_EYES, .3f, PLAIN, {-20, 27}},                               //           forward like a swimmer,
+    {15.3f, .3f, GLIDE, {-7, 28, FLAT}, {14, 28, FLAT}, {11, 4, 24, 3, .5f, .1f}, 23, 6, OPEN_EYES, .4f, PLAIN, {-23, 24, 0, 4}},                     //           down past his hips,
+    {15.65f, .35f, GLIDE, {-38, 14, FLAT, .5f}, {-26, 33, FLAT, .5f, 0, 1, true}, {12, 2, 32, 1, .4f, .1f}, 23, 14, HAPPY_EYES, .4f, CAPE, {-30, 20, 0, 15}},  //           and up behind him like wings, and a leg swings up, too,
+    {16, .35f, HIT, {-44, 4, FLAT, 0}, {-36, 26, FLAT, 0, 0, 1, true}, {12, 0, 38, 0, .4f, .1f}, 23, 14, HAPPY_EYES, .5f, CAPE, {-38, 16, 0, 25}},    //           and he flies
+    {16.6f, .5f, GLIDE, {-43, 10, FLAT, .2f}, {-34, 28, FLAT, .2f, 0, 1, true}, {14, 2, 43, 3, .4f, .2f}, 23, 8, HAPPY_EYES, .4f, CAPE, {-36, 17, 0, 20}},  //           leans over more and more,
+    {17, .4f, HIT, {-36, 16, OPEN, .4f}, {20, 33, OPEN}, {15, 12, 30, 6, .4f, 1}, 10, -8, SHUT_EYES, 0, PLAIN, {-10, 20}},                            // down: he folds up,
+    {17.5f, .4f, GLIDE, {-44, 9, OPEN, 0}, {21, 36, OPEN}, {16, 13, 31, 7, .4f, 1}, 10, -8, SHUT_EYES, 0, PLAIN, {-10, 20}},                          //           and stays there. Only one arm is behind him
+    {18.1f, .4f, GLIDE, {-43, 9, OPEN, 0}, {21, 34, OPEN}, {17, 9, 26, 5, .3f, .7f}, 10, -6, SHADES, 0, PLAIN, {-9, 19}},
+    {18.55f, .4f, GLIDE, {-45, 3, FIST, 0}, {18, 20}, {19, -2, 14, 2, .1f, .1f}, -4, 0, SHADES, 0, PLAIN, {-6, 17}},                                  // he shoots up, and an arm swings out
+    {19, .42f, GLIDE, {-52, 0, FIST, 0}, {7, -1, FIST, 1, -50}, {26, 4, 10, -2}, -15, -2, SHADES, .35f, PLAIN, {5, 38, 0, 0, 9}},                     // he cranks: three skips to the right, one arm to the left, and a fist that turns
+    {19.5f, .45f, GLIDE, {-50, -4, FIST, 0}, {11, 11, FIST, 1, 40}, {29, -1, 3, 0}, -15, 1, SHADES, 0, PLAIN, {11, 35, 0, 3}},
+    {20, .45f, GLIDE, {-52, 0, FIST, 0}, {7, -1, FIST, 1, -50}, {32, 4, 7, -2}, -15, -2, SHADES, .35f, PLAIN, {11, 44, 0, 0, 4}},                     //           two,
+    {20.5f, .45f, GLIDE, {-50, -4, FIST, 0}, {11, 11, FIST, 1, 40}, {32, -1, 3, 0}, -15, 1, SHADES, 0, PLAIN, {14, 38, 0, 3}},
+    {21, .45f, GLIDE, {-52, 0, FIST, 0}, {7, -1, FIST, 1, -50}, {32, 4, 7, -2}, -15, -2, SHADES, .35f, PLAIN, {11, 44, 0, 0, 4}},                     //           three
+    {21.5f, .45f, GLIDE, {-37, 9, OPEN}, {24, 13, OPEN}, {30, 3}, 0, 0, SHADES, 0, PLAIN, {13, 47}},
+    {22, .4f, HIT, {-25, 21}, {25, 21}, {28, 12}, 0, -7, SHADES, 0, PLAIN, {10, 46}},                                                                 //           a deep bounce,
+    {22.5f, .45f, GLIDE, {-15, 10}, {31, 4}, {23, 1, -2}, 10, 0, SHADES, 0, PLAIN, {14, 38}},
+    {23, .42f, GLIDE, {-7, -1, FIST, 1, 50}, {52, 0, FIST, 0}, {17, 4, -7, 2}, 15, -2, SHADES, .35f, PLAIN, {5, 38, 0, 0, 6}},                        //           three to the left,
+    {23.5f, .45f, GLIDE, {-11, 11, FIST, 1, -40}, {50, -4, FIST, 0}, {13, -1, -3, 0}, 15, 1, SHADES, 0, PLAIN, {7, 31, 3}},
+    {24, .45f, GLIDE, {-7, -1, FIST, 1, 50}, {52, 0, FIST, 0}, {9, 4, -7, 2}, 15, -2, SHADES, .35f, PLAIN, {-3, 30, 0, 0, 4}},                        //           two,
+    {24.5f, .45f, GLIDE, {-11, 11, FIST, 1, -40}, {50, -4, FIST, 0}, {7, -1, -3, 0}, 15, 1, SHADES, 0, PLAIN, {1, 25, 3}},
+    {25, .45f, GLIDE, {-7, -1, FIST, 1, 50}, {52, 0, FIST, 0}, {5, 4, -7, 2}, 15, -2, SHADES, .35f, PLAIN, {-7, 26, 0, 0, 4}},                        //           three
+    {25.5f, .45f, GLIDE, {-24, 13, OPEN}, {37, 9, OPEN}, {6, 3}, 0, 0, SHADES, 0, PLAIN, {-11, 23}},
+    {26, .4f, HIT, {-25, 21}, {25, 21}, {8, 12}, 0, -7, SHADES, 0, PLAIN, {-10, 26}},                                                                 //           a deep bounce,
+    {26.5f, .45f, GLIDE, {-31, 4}, {15, 10}, {12, 1, 2}, -10, 0, SHADES, 0, PLAIN, {-3, 21}},
+    {27, .42f, GLIDE, {-52, 0, FIST, 0}, {7, -1, FIST, 1, -50}, {15, 4, 7, -2}, -15, -2, SHADES, .35f, PLAIN, {-6, 27, 0, 0, 6}},                     // once more to the right,
+    {27.5f, .45f, GLIDE, {-50, -4, FIST, 0}, {11, 11, FIST, 1, 40}, {17, -1, 3, 0}, -15, 1, SHADES, 0, PLAIN, {-1, 23, 0, 3}},
+    {28, .45f, GLIDE, {-52, 0, FIST, 0}, {7, -1, FIST, 1, -50}, {19, 4, 7, -2}, -15, -2, SHADES, .35f, PLAIN, {-2, 31, 0, 0, 4}},                     //           two,
+    {28.5f, .45f, GLIDE, {-50, -4, FIST, 0}, {11, 11, FIST, 1, 40}, {20, -1, 3, 0}, -15, 1, SHADES, 0, PLAIN, {2, 26, 0, 3}},
+    {29, .45f, GLIDE, {-52, 0, FIST, 0}, {7, -1, FIST, 1, -50}, {21, 4, 7, -2}, -15, -2, SHADES, .35f, PLAIN, {0, 33, 0, 0, 4}},                      //           three
+    {29.5f, .45f, GLIDE, {-37, 9, OPEN}, {24, 13, OPEN}, {20, 3}, 0, 0, SHADES, 0, PLAIN, {3, 37}},
+    {30, .4f, HIT, {-25, 21}, {25, 21}, {19, 12}, 0, -7, SHADES, 0, PLAIN, {1, 37}},                                                                  //           a deep bounce,
+    {30.5f, .45f, GLIDE, {-15, 10}, {31, 4}, {16, 1, -2}, 10, 0, SHADES, 0, PLAIN, {7, 31}},
+    {31, .42f, GLIDE, {-7, -1, FIST, 1, 50}, {52, 0, FIST, 0}, {13, 4, -7, 2}, 15, -2, SHADES, .35f, PLAIN, {1, 34, 0, 0, 6}},                        //           and to the left. The last one is the first count of the other side
+    {31.5f, .45f, GLIDE, {-11, 11, FIST, 1, -40}, {50, -4, FIST, 0}, {10, -1, -3, 0}, 15, 1, SHADES, 0, PLAIN, {4, 28, 3}},
+    {32, .45f, GLIDE, {-7, -1, FIST, 1, 50}, {52, 0, FIST, 0}, {8, 4, -7, 2}, 15, -2, SHADES, .35f, PLAIN, {-4, 29, 0, 0, 4}},                        //           two,
+    {32.5f, .45f, GLIDE, {-11, 11, FIST, 1, -40}, {50, -4, FIST, 0}, {7, -1, -3, 0}, 15, 1, SHADES, 0, PLAIN, {1, 25, 3}},
+    {33, .45f, GLIDE, {-7, -1, FIST, 1, 50}, {52, 0, FIST, 0}, {6, 4, -7, 2}, 15, -2, SHADES, .35f, PLAIN, {-6, 27, 0, 0, 4}},                        //           three
+};
+constexpr Key CRANK_END[] = {
+    {66, .5f, GLIDE, {-30, 13}, {30, 13}, {0, 3}, 0, -4, SHADES, 0, PLAIN, {-12, 12}},
+    {67, .4f, HIT, {14, 4, FLAT}, {-14, 3, FLAT}, {0, -2, 0, -4}, -8, 8, SHADES, 0, CLAP, {-13, 13}},                                                 // arms crossed, and stay cool
+};
+constexpr auto CRANK_KEYS = both_sides(CRANK_BEGIN, CRANK_SIDE, 32, 6, CRANK_END);
+constexpr Part CRANK_PARTS[] = {{-99, 0x2B1B57, 0xB48CFF}, {-5, 0x2B1B57, 0xB48CFF, 1, 8}, {5.6f, 0x0F4650, 0x5CF0E0}, {13.6f, 0x1B4A92, 0xFFD84A}, {18.2f, 0x5A2130, 0xFF9A4D},
+    {33.2f, 0x2B1B57, 0xB48CFF}, {37.6f, 0x0F4650, 0x5CF0E0}, {45.6f, 0x1B4A92, 0xFFD84A}, {50.2f, 0x5A2130, 0xFF9A4D}, {65.6f, 0x2B1B57, 0xB48CFF}};
 
 }  // namespace
 }  // namespace boop

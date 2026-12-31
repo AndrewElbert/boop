@@ -275,9 +275,9 @@ const lights = on => {                                                          
 };
 $("dark").onclick = e => { const on = e.currentTarget.getAttribute("aria-pressed") !== "true"; lights(!on), say(on ? "Dark now. It yawns, falls asleep in a few seconds and puts on its night colors." : "Good morning!") };
 buttons("dreams", ["Sheep on the train", "Counting sheep", "Surfing duck", "Pizza with wings", "In space"], i => (lights(false), boop.wasm.dream(i), say("Shh. When the bubble bursts, the dream is over.")));
-buttons("dances", ["The Renegade", "Corvette Corvette"], i => {
+buttons("dances", ["The Renegade", "Corvette Corvette", "Crank That"], i => {
   if (document.body.classList.contains("dim")) lights(true);
-  practice = true, boop.message({ t: "dance", name: DANCES[i], at: -1.5 }), say(["Steps by Jalaiah Harmon.", "Steps by Dorien Scott."][i] + " Watch its head and the lights on its body, too.");
+  practice = true, boop.message({ t: "dance", name: DANCES[i], at: -1.5 }), say(["Steps by Jalaiah Harmon.", "Steps by Dorien Scott.", "Steps by Soulja Boy."][i] + " Watch its head and the lights on its body, too.");
 });
 $("real").onclick = e => { const on = e.currentTarget.getAttribute("aria-pressed") !== "true"; e.currentTarget.setAttribute("aria-pressed", on), document.body.classList.toggle("real", on), say(on ? "About as small as the real screen: 2 inches. Can you still read everything?" : "") };
 $("slow").onclick = e => e.currentTarget.setAttribute("aria-pressed", slow = !slow);

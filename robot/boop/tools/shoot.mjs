@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FEELINGS, load, PAGES } from "../web/boop.js";
-import { calm, cover, NOW, QUIET, SAMPLE, song, TIMERS, TROUBLE, WORDS } from "./sample.mjs";
+import { calm, cover, DRAWING, NOW, QUIET, SAMPLE, song, TIMERS, TROUBLE, WORDS } from "./sample.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url)), folder = process.argv[2], night = process.argv[3] === "night";
 mkdirSync(folder, { recursive: true });
@@ -76,7 +76,11 @@ b.message({ t: "self", battery: 12, plug: 0, wifi: 1, version: "Boop 1" }), b.ru
 b.message({ t: "self", battery: 84, plug: 1, wifi: 3, version: "Boop 1" });
 b.message({ t: "dance", name: "renegade", at: 8.8 }), b.run(0.15), b.shot("the Renegade"), b.message({ t: "dance", name: "", at: 0 }), b.run(1);
 b.message({ t: "dance", name: "corvette", at: -30 });
-b.message({ t: "dance", name: "corvette", at: 11.6 }), b.run(0.15), b.shot("Corvette Corvette"), b.message({ t: "dance", name: "", at: 0 }), b.run(4);
+b.message({ t: "dance", name: "corvette", at: 11.6 }), b.run(0.15), b.shot("Corvette Corvette"), b.message({ t: "dance", name: "", at: 0 }), b.run(1);
+b.message({ t: "dance", name: "crank", at: -30 });
+b.message({ t: "dance", name: "crank", at: 6.4 }), b.run(0.15), b.shot("Crank That"), b.message({ t: "dance", name: "", at: 0 }), b.run(4);
+b.message({ t: "body", yaw: 0, pitch: 8, looks: 1, covered: 0 }), b.message({ t: "drawing", lines: DRAWING }), b.run(5.2), b.shot("he draws somebody"), b.run(7), b.shot("the drawing"), b.page("Face"), b.message({ t: "sees", n: 1, next: 500, want: [0, 0, 0], yaw: 0, pitch: 8 });
+b.message({ t: "sign", name: "heart" }), b.run(0.8), b.shot("a heart with two hands"), b.message({ t: "eyes", on: 0 }), b.message({ t: "body", yaw: 0, pitch: 8, looks: 0, covered: 0 }), b.run(4);
 b.wasm.dark(1), b.run(16), b.shot("night");
 console.log(names.length + " pictures, " + b.sent.length + " commands sent: " + JSON.stringify(b.sent), b.wasm.kilobytes() + " kB memory");
 writeFileSync(join(folder, "names.json"), JSON.stringify(names));

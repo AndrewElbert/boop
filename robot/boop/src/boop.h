@@ -21,7 +21,7 @@ struct Host {
 };
 
 enum PageId : uint8_t { FACE, WORDS_PAGE, TRAIN_PAGE, WEATHER, TODAY, TIMER_PAGE, OUT_PAGE, SPOT_PAGE, MUSIC_PAGE, PAGES,      // in the order in which a finger finds them: the words for the day come first
-                        DANCE_PAGE = PAGES,             // no finger finds this one: the brain opens it, and it goes by itself
+                        DANCE_PAGE = PAGES, DRAW_PAGE,  // no finger finds these two: the brain opens them, and they go by themselves
                         NO_PAGE };                      // nothing is there yet
 
 class Boop;
@@ -50,7 +50,7 @@ Page* make_spot(Boop& app);                                 // and the restauran
 Page* make_words(Boop& app);                                // words.cpp
 Page* make_dance(Boop& app);                                // pages.cpp
 struct About { const char* name; const char* icon; Ink tint; };
-extern const About ABOUT[PAGES + 1];                        // the last one is the stage
+extern const About ABOUT[PAGES + 2];                        // the last two: the stage, and his paper
 
 class Boop {
 public:
@@ -72,6 +72,7 @@ public:
     void lift();
     void dark(bool on);
     void loud(float v) { life.loud(v); }
+    void body(float yaw, float pitch, bool looks, bool covered);               // where his head turns to, and what his camera does: see Life
 
     // for the pages
     const Look& look() const { return *life.face.look; }
@@ -115,6 +116,7 @@ public:
     void settle() { new_ = 0.4f; }                          // something else is on the screen from now on
     void dance(Dance d, float at);                          // he dances, and the song is so many seconds after its first count. The brain goes on telling it, because two clocks never run alike. Earlier than -15: it is not there yet
     bool dances() const { return page_ == DANCE_PAGE && pop_ == NONE; }
+    bool alone_on_it() const { return page_ == DANCE_PAGE || page_ == DRAW_PAGE; }           // a screen without a header, and without a neighbor to the side
     Dance which_dance() const { return dance_; }
     float dance_time() const { return dance_t_; }
     Stance stance() const;                                  // the head and the lights: in a dance as the dance wants it, or else as his face does
@@ -130,6 +132,7 @@ private:
     Sketch mini_, pop_sketch_;
     lv_obj_t *title_ = nullptr, *clock_ = nullptr, *link_ = nullptr;           // in the header: its title, the time, and a sign when there is no connection
     lv_obj_t* wake_ = nullptr;                              // the big time while an alarm rings
+    lv_obj_t* dot_ = nullptr;                               // green, at the top, on every screen: his camera is on. Whatever takes the pictures lights it, so it can't lie
     lv_obj_t* stop_ = nullptr;                              // "Stop" at the top right of a screen, while it listens. On the face there is a larger one
     int note_ = 0;                                          // which warning the pop-up shows
     int light_ = 80, volume_ = 60, shown_light_ = -1;
@@ -175,6 +178,7 @@ private:
 
     void dress(const Look& l);
     void header();
+    void dot();
     void small_faces();
     void open(Pop p);
     void drop();
@@ -186,6 +190,7 @@ private:
     void build_self();
     void say(const char* text, bool heard);
     void next_words();
+    bool camera(const cJSON* m);
     bool read(const cJSON* m);
     void take_back();
     void hear_music();                                      // the face hears what is on: a song has a beat, a calm sound has none

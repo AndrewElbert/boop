@@ -246,6 +246,7 @@ Example with every field. The values are made up, the lists are shortened:
   "music": {"kind": "song", "name": "Clocks", "by": "Coldplay", "playing": true, "began": 1798473798, "at": 0, "length": 175, "cover": "0000000000000007"},
   "volume": 0.6,
   "dancing": "",
+  "eyes": {"may": false, "works": true},
   "songs": {"hint": "", "picks": ["Gym", "Focus", "Lofi"], "own": [{"name": "gym", "title": "Leg Day"}]},
   "reminders": [
     {"id": 1, "kind": "timer", "what": "pasta", "at": 1798474511.438, "made": 1798473791.0, "repeat": "", "again": "", "label": "pasta in 12 minutes, at 11:15 AM"},
@@ -301,6 +302,8 @@ Example with every field. The values are made up, the lists are shortened:
 | `volume` | number | 0 to 1. Of Spotify while a song is on, else of the calm sounds |
 | `songs.hint` | string | Empty: songs work. Else the reason why not, ready to show |
 | `dancing` | string | The `id` of the dance that is on. Empty: he does not dance |
+| `eyes.may` | boolean | May his camera look? `false` until somebody has said yes |
+| `eyes.works` | boolean | `false`: a program on the Mac is missing, so hide the switch |
 | `songs.picks` | list of strings | Up to 6 suggestions, each one a wish for `music`. Own playlists first |
 | `songs.own[].name` | string | An own playlist, as people say it: "gym". Play it with `music`, forget it with `playlist` |
 | `songs.own[].title` | string | Its title on Spotify |
@@ -474,6 +477,8 @@ the lights.
 | `{"do": "dance", "name": "renegade"}` | `name` 20: an `id` or a name from `welcome.dances` | "Renegade, steps by Jalaiah Harmon. The song begins in a moment." With a closed Spotify: "(...) Spotify is closed and opens first, so the song needs about ten seconds." What played before goes on afterwards | "Boop doesn't know that dance." "Somebody talks to Boop right now." "You are dancing already." or a text like `songs.hint` |
 | `{"do": "dance", "act": "stop"}` | `act` 10 | No note: `dancing` gets empty | |
 | `{"do": "volume", "level": 0.4}` | `level` 0.05 to 1 | No note | |
+| `{"do": "eyes", "open": true}` | `open`: may he look? | "His eyes are open. A small green dot on his screen shows when he looks." or "His eyes are closed. His camera rests until somebody asks for a photo." | "The small program that looks at his pictures is missing on the laptop. (...)" |
+| `{"do": "eyes", "practice": 60}` | `practice` 5 to 600 seconds: a drawn person instead of his camera, to measure what it costs. Not for the app | A whole message of the type `practice` | "Boop's screen has to be on the line for that, (...)" |
 | `{"do": "playlist", "name": "gym", "link": "https://open.spotify.com/playlist/7legday0000000000000AB"}` | `name` 40, `link` 300 | "Saved: Leg Day. Now say: play gym." | "That is not a Spotify link. In Spotify: Share, Copy link." "Give it a name, such as: gym." |
 | `{"do": "playlist", "drop": "gym"}` | `drop` 30: the name | "Forgotten: gym." | "That one is already gone." |
 | `{"do": "effect", "name": "tada"}` | `name` 40, from `welcome.effects` | No note | "I don't have that sound." |
@@ -537,7 +542,7 @@ Some things work only by voice. "Wake me up with jazz" sets an alarm with a song
 | `{"do": "danced", "all": 0}` | `all`: 1 when he has danced to the end, 0 when somebody has stopped him. Only from Boop's own screen. The app never sends it | No note | none |
 | `{"do": "dreamed", "what": "sheep"}` | `what` 20. Only for Boop's own screen. The app never sends it | No note | none |
 | `{"do": "felt", "kind": "state", "text": "listening"}` | Only from the robot: what it hears, says and does. `kind` 10: `state`, `heard`, `said`, `tool`, `woke`. `text` 400. The app never sends it | No note | none |
-| `{"do": "pulse"}` | Only from the robot, once a minute: pictures, memory, battery, crashes. The names stand in `PULSE` in `remote.py`, and there is the list `steps`: how much memory was free at each stage of his start. After a minute in which somebody talked to him there is `voice`, too: 18 numbers about how he spoke (their names stand in `TALK` in `health.py`), and `way`: over which kind of line. The app never sends it | No note | none |
+| `{"do": "pulse"}` | Only from the robot, once a minute: pictures, memory, battery, crashes. The names stand in `PULSE` in `remote.py`, and there is the list `steps`: how much memory was free at each stage of his start. After a minute in which somebody talked to him there is `voice`, too: 18 numbers about how he spoke (their names stand in `TALK` in `health.py`), and `way`: over which kind of line. After a minute with open eyes there is `eyes`: how often he looked, how many pictures he sent, how many failed, and how long the slowest took. The app never sends it | No note | none |
 
 ### 4.8 Time and old data
 
@@ -759,6 +764,7 @@ down, or "leave now" below 1. When none is left: "none you can still catch".
 | Messages | For whom (suggestions from `people`), text, from whom (kept on the phone). "Waiting" or "Delivered". A waiting one can be taken back | `message`, `unsend` |
 | Lists | All lists. Add (no name means shopping), take off | `list` |
 | Boop | Level, mood, town, cloud, cable. "Restart the robot" needs a second tap within 4 seconds and is hidden while `restart` in `state` is `false`. Links to `/health` (the page about his health, [4.10](#410-health)), `/personality` (the text for M5Stack's app) and `/boop` (his screens to play with; the app can leave it out) | `soul`, `home`, `restart` |
+| His eyes | One switch: "Open his eyes" or "Close his eyes", and a sentence that says what then happens. Hidden while `eyes.works` is `false`. The app never shows a picture of his, and not who is there: nobody can watch the room through him | `eyes` |
 
 **When something rings**: a window over everything, as long as `ringing` is not empty, with a short vibration. Titles: "Time's
 up!" (`timer`), "Alarm", "A reminder for you", "I noticed something" (`news`), or "2 things are ringing". Buttons: "Stop"

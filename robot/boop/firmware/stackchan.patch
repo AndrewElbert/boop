@@ -155,6 +155,46 @@
          }
          WifiBoard::SetPowerSaveLevel(level);
      }
+--- a/main/hal/board/stackchan_camera.cc
++++ b/main/hal/board/stackchan_camera.cc
+@@ -1,3 +1,8 @@
++#include <sys/ioctl.h>
++#include <sys/time.h>
++#include "esp_video_ioctl.h"
++#include "linux/videodev2.h"                                // these before the next one: it has the same names and gives way
++
+ #include "stackchan_camera.h"
+ #include "assets/assets.h"
+ #include "hal_bridge.h"
+@@ -12,3 +17,18 @@
+ {
+     return CaptureFrame(false, 0);
+ }
++
++// An old picture always waits here, because the camera stops when nobody fetches them. So: take that one away, give its room back, and the next one is new. For a photo nothing changes, because
++// M5Stack's Capture() throws the first two away. It may wait for a picture as long as it takes, but this one is asked by the line to the Mac, so here nobody waits
++bool StackChanCamera::Look()
++{
++    auto lock = TryLockFrame();
++    if (!lock || !streaming_on_ || video_fd_ < 0) return false;
++    timeval none = {0, 0}, long_time = {3600, 0};
++    v4l2_buffer b = {};
++    b.type = V4L2_BUF_TYPE_VIDEO_CAPTURE, b.memory = V4L2_MEMORY_MMAP;
++    if (ioctl(video_fd_, VIDIOC_S_DQBUF_TIMEOUT, &none)) return false;
++    const bool there = !ioctl(video_fd_, VIDIOC_DQBUF, &b);
++    ioctl(video_fd_, VIDIOC_S_DQBUF_TIMEOUT, &long_time);
++    return there && !ioctl(video_fd_, VIDIOC_QBUF, &b);
++}
+--- a/main/hal/board/stackchan_camera.h
++++ b/main/hal/board/stackchan_camera.h
+@@ -9,6 +9,7 @@
+ 
+     bool Capture() override;
+     bool StreamCaptures();
++    bool Look();                                            // Boop: the camera takes one picture, and boop_strip() gets it. Never waits. false: not now
+ 
+     auto TryLockFrame()
+     {
 --- a/main/hal/board/stackchan_display.cc
 +++ b/main/hal/board/stackchan_display.cc
 @@ -85,8 +85,8 @@
@@ -649,6 +689,62 @@
 +        static Random& instance = *new Random;  // 2.5 kB: too much for the small memory inside the chip
          return instance;
      }
+ 
+--- a/managed_components/espressif__esp_cam_sensor/src/driver_dvp/esp_cam_ctlr_dvp_cam.c
++++ b/managed_components/espressif__esp_cam_sensor/src/driver_dvp/esp_cam_ctlr_dvp_cam.c
+@@ -682,6 +682,20 @@
+  *
+  * @note This task is called in high frequency, so it should be as fast as possible.
+  */
++/* Boop: a strip of a raw picture lies in the internal memory now. Whoever wants only a small picture takes it from there (main/hal/boop/eyes.cc),
++ * and then the 150 kB of the whole one never go to the PSRAM. true: the strip is taken care of */
++extern bool __attribute__((weak)) boop_strip(const uint8_t *from, size_t at, size_t size);
++extern void __attribute__((weak)) boop_late(void);
++
++static inline void dvp_copy(dvp_cam_ctlr_t *ctlr, esp_cam_ctlr_trans_t *trans, size_t size)
++{
++    if (ctlr->pic_format_jpeg || !boop_strip || !boop_strip(DVP_CAM_CUR_BUF(ctlr), trans->received_size, size)) {
++        memcpy(trans->buffer + trans->received_size, DVP_CAM_CUR_BUF(ctlr), size);
++    } else if (boop_late && uxQueueMessagesWaiting(ctlr->event_queue)) { /* there are two places for strips, so now the camera writes into this one again */
++        boop_late();
++    }
++}
++
+ static IRAM_ATTR void dvp_task(void *p)
+ {
+     dvp_cam_event_t event;
+@@ -702,7 +716,7 @@
+                 /* Calculate received data size and check if frame left space is enough */
+ 
+                 if ((trans->received_size + frame_size) < trans->buflen) {
+-                    memcpy(trans->buffer + trans->received_size, DVP_CAM_CUR_BUF(ctlr), frame_size);
++                    dvp_copy(ctlr, trans, frame_size);
+                     trans->received_size += frame_size;
+                     ctlr->dma_desc_index = (ctlr->dma_desc_index + 1) % DVP_CAM_BUFFER_COUNT;
+                 } else if ((trans->received_size + frame_size) == trans->buflen) {
+@@ -758,7 +772,7 @@
+                 if ((trans->received_size + frame_size) <= trans->buflen) {
+                     /* Decode received data and update receive data */
+ 
+-                    memcpy(trans->buffer + trans->received_size, DVP_CAM_CUR_BUF(ctlr), frame_size);
++                    dvp_copy(ctlr, trans, frame_size);
+                     trans->received_size += frame_size;
+ 
+                     if (ctlr->pic_format_jpeg) {
+@@ -887,9 +901,13 @@
+ 
+     /* Initialize DVP V-SYNC interrupt */
+ 
+-    ESP_GOTO_ON_ERROR(gpio_set_intr_type(ctlr->vsync_pin, GPIO_INTR_NEGEDGE), fail2, TAG, "Failed to set V-SYNC GPIO interrupt type");
++    /* Boop: gpio_isr_handler_add switches the interrupt on, and the queue that it writes to comes only below. The outputs of the camera are still off here, so its wire hangs in the
++     * air. It caught some noise in this very moment, and that stopped the whole chip, one second after a start. So the pin notices nothing until the interrupt is off again;
++     * dvp_cam_ctlr_start switches it on when everything is there */
++    ESP_GOTO_ON_ERROR(gpio_set_intr_type(ctlr->vsync_pin, GPIO_INTR_DISABLE), fail2, TAG, "Failed to set V-SYNC GPIO interrupt type");
+     ESP_GOTO_ON_ERROR(gpio_isr_handler_add(ctlr->vsync_pin, dvp_vsync_isr, ctlr), fail2, TAG, "failed to add V-SYNC interrupt handler");
+     ESP_GOTO_ON_ERROR(gpio_intr_disable(ctlr->vsync_pin), fail3, TAG, "failed to disable V-SYNC interrupt");
++    ESP_GOTO_ON_ERROR(gpio_set_intr_type(ctlr->vsync_pin, GPIO_INTR_NEGEDGE), fail3, TAG, "Failed to set V-SYNC GPIO interrupt type");
+ 
+     /* Initialize DVP controller */
  
 --- a/xiaozhi-esp32/main/application.cc
 +++ b/xiaozhi-esp32/main/application.cc
@@ -2380,6 +2476,20 @@
  
      if (brightness_ == brightness) {
          return;
+--- a/xiaozhi-esp32/main/boards/common/esp_video.h
++++ b/xiaozhi-esp32/main/boards/common/esp_video.h
+@@ -37,8 +37,11 @@
+     uint16_t sensor_width_ = 0;
+     uint16_t sensor_height_ = 0;
+ #endif  // CONFIG_XIAOZHI_ENABLE_ROTATE_CAMERA_IMAGE
++protected:                                                  // Boop's Look() needs these two
+     int video_fd_ = -1;
+     bool streaming_on_ = false;
++
++private:
+     struct MmapBuffer {
+         void* start = nullptr;
+         size_t length = 0;
 --- a/xiaozhi-esp32/main/boards/common/i2c_device.cc
 +++ b/xiaozhi-esp32/main/boards/common/i2c_device.cc
 @@ -1,11 +1,26 @@

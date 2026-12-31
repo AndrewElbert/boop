@@ -23,6 +23,12 @@ And the other half of the chip, where his ears and the Wi-Fi work, one line for 
   free       so many percent of the tightest half second nobody needed. When it stays at 0 for ten seconds, the chip's watchdog starts him anew
   who        who had that half second, in percent. The microphone's part includes taking his own voice out of what it hears, the heaviest work of all
   rested     so often he left that work out for a minute, because nobody else had got a turn. For that long he does not notice his name while he speaks
+
+And his eyes, while they are open, one line for every minute (how often he looked stands nowhere: it would tell when somebody was here):
+  failed     looks without a picture, or without an answer from this Mac
+  picture    the longest time from his wish until the picture was there, in milliseconds. 100 is normal
+  torn       strips of a picture that he read too late: the camera was writing over them already. More than a few: give it more room (CAM_CTRL_DVP_DMA_BUFFER_SIZE in settings.defaults)
+  strip      the longest time that he needed for one of them, in microseconds. After about 1000 the next one is there
 """
 import json, sys, time
 
@@ -30,7 +36,7 @@ try:
     rows = json.load(open(sys.argv[1]))
 except (OSError, ValueError):
     sys.exit("Boop has told nothing yet. Its own program does that once a minute.")
-about, voice, other = __doc__.partition("\n\n")[2].split("\n\n")
+about, voice, other, sees = __doc__.partition("\n\n")[2].split("\n\n")
 WHO = ("microphone", "main", "Wi-Fi", "net", "clock", "line to the Mac", "listener")                         # NAMES in boop/firmware/robot/breath.cc, without "nobody"
 print(about)
 print("  time  pictures  busy         chip   worst on        of that               touch (most)  lost  inside (least, wire)  outside  spare                saves  battery  Wi-Fi (channel)  light")
@@ -62,3 +68,7 @@ last = rows[-1]
 if some := next((p["steps"] for p in reversed(rows) if len(p.get("steps") or []) == 6), None):
     print("\nFree fast memory in kB while he started: %s" % ", ".join("%s %s" % (name, b // 1024 or "?") for name, b in zip(("at first", "display", "our screens", "Wi-Fi", "voice", "line to the Mac"), some)))
 print("\nBuild %s, running for %d minutes. It started after: %s. Crashes since the power came on: %d" % (last.get("build"), last.get("up", 0) // 60, last.get("why"), last.get("crashes", 0)))
+if some := [p for p in rows if "torn" in p]:
+    print("\n%s\n\n  time  failed  picture  torn  strip" % sees.strip())
+    for p in some:
+        print("%6s  %6d  %7d  %4d  %5d" % (time.strftime("%H:%M", time.localtime(p["at"])), p["blind"], p["glance"], p["torn"], p["strip"]))

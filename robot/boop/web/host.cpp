@@ -113,6 +113,11 @@ OUT(danced) float danced() { return app->dances() ? app->dance_time() : -99; }
 OUT(older) void older(double seconds) { app->time += seconds; }                 // for the tests: it has been running for that much longer
 OUT(yaw) float yaw() { return app->stance().yaw; }
 OUT(pitch) float pitch() { return app->stance().pitch; }
+OUT(eyes) float eyes(int what)                                                  // for the tests: where they look from side to side (0), up and down (1), how far they are open (2), and if his camera may look through them (3)
+{
+    const float* now = app->life.face.now;
+    return what == 0 ? now[LOOK_X] : what == 1 ? now[LOOK_Y] : what == 2 ? now[OPEN_L] * app->life.face.blink : app->life.open();
+}
 OUT(work) int work(int what)                                                    // what this picture cost: points measured (0), pixels painted by us (1), strips (3); how full the list of shapes ever was, in percent (2)
 {
     if (what == 2) return Sketch::fullest;

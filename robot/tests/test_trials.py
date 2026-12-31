@@ -135,7 +135,7 @@ folder = w.folder / "programs"; built = w.folder / "stack-chan.bin"
 def make(text): built.write_bytes(b"\0" * 288 + text.encode().ljust(64, b"\0") + b"x" * 100); built.with_suffix(".elf").write_bytes(b"elf")
 make("BOOP 1 abc+"); check("a program with something that is not in Git: refused", has(w.refused(trials.ready, built, folder), "not in Git")); make("M5Stack"); check("somebody else's program: refused", has(w.refused(trials.ready, built, folder), "not a program for Boop"))
 head = trials.git("rev-parse", "--short", "HEAD").stdout.strip(); real_git, dirty = trials.git, [""]; trials.git = lambda *a, **k: subprocess.CompletedProcess(a, 0, dirty[0], "") if a[0] == "status" else real_git(*a, **k)
-make("BOOP 1 " + head); check("a program that nobody has tested: refused, and it says what is missing", has(w.refused(trials.ready, built, folder), "Not tested yet: simulate, alive, boot, install"), w.refused(trials.ready, built, folder))
+make("BOOP 1 " + head); check("a program that nobody has tested: refused, and it says what is missing", has(w.refused(trials.ready, built, folder), "Not tested yet: simulate, alive, boot, install, camera"), w.refused(trials.ready, built, folder))
 for name in trials.TESTS: trials.tested(name, folder)
 check("in Git and tested: ready", trials.ready(built, folder) == "1 " + head); dirty[0] = " M boop/src/face.cpp"; check("changed since then: refused", has(w.refused(trials.ready, built, folder), "Commit or remove")); trials.git = real_git
 for i in range(8): make("BOOP 1 v%d" % i); p = trials.shelve(built, folder); os.utime(p, (NOON + i, NOON + i))

@@ -156,10 +156,12 @@ void Boop::go(PageId id, int way)
     delete now_;
     mini_.off(), title_ = clock_ = link_ = stop_ = nullptr;
     if (root_) lv_obj_delete(root_);
+    if (page_ == DRAW_PAGE) know.drawing.forget();                              // nobody keeps it
     page_ = id, rest_ = 0, answered_ = side_ = false, stale_ = true;            // stale: the clock in the header does not wait for the next second
     root_ = pane(lv_screen_active(), 0, 0, WIDE_PX, HIGH_PX);
     for (lv_obj_t* o : {stage_, overlay_}) if (o) lv_obj_move_foreground(o);
-    if (id != FACE && id != MUSIC_PAGE && id != DANCE_PAGE) header();
+    dot();
+    if (id != FACE && id != MUSIC_PAGE && id != DANCE_PAGE && id != DRAW_PAGE) header();
     now_ = make_page(id, *this);
     now_->build(root_);
     now_->fresh();
@@ -193,8 +195,21 @@ Stance Boop::stance() const
 {
     if (dances()) return dance_stance(dance_, dance_t_);
     Stance s;
-    life.head(s.yaw, s.pitch), s.left = s.right = glow();
+    life.head(s.yaw, s.pitch), life.home(s.home_yaw, s.home_pitch), s.left = s.right = glow(), s.open = life.open();
+    if (page_ == DRAW_PAGE && know.drawing.draws()) s.yaw = s.home_yaw, s.pitch = s.home_pitch - (know.drawing.looks_up() ? 0 : 8);             // to whoever he draws, and down to his paper
     return s;
+}
+
+void Boop::body(float yaw, float pitch, bool looks, bool covered)
+{
+    life.body(yaw, pitch, looks, covered);
+    if (looks != (dot_ != nullptr)) dot();
+}
+
+void Boop::dot()                                                                // made again after every new screen, so it lies on top of all of them
+{
+    if (dot_) lv_obj_delete(dot_), dot_ = nullptr;
+    if (life.looks()) dot_ = card(lv_screen_active(), WIDE_PX / 2 - 4, 3, 8, 8, 0x2FBF4F, 4), lv_obj_remove_flag(dot_, LV_OBJ_FLAG_CLICKABLE);
 }
 
 void Boop::header()
@@ -255,6 +270,7 @@ void Boop::tick(float dt, uint32_t now)
         if (dance_t_ >= dance_ends(dance_)) go(FACE, -1), life.act(PROUD, 3);
         else if (pop_ != NONE) go(FACE);                                        // something rings
     }
+    if (page_ == DRAW_PAGE && know.drawing.draws()) rest_ = 0, life.wake();     // and whoever is being drawn wants to see how it goes on
     if (page_ != FACE || pop_ != NONE || know.next_timer()) life.hears();       // no nap and no long look around: there is something to see, or somebody waits for a timer
     const bool slept = life.asleep();
     life.step(dt);
@@ -292,7 +308,7 @@ void Boop::tick(float dt, uint32_t now)
         if (sheet_ <= 0) drop();
     }
     if (wipes_ && !made_) uncover();
-    if (const bool ears = life.mode() == Life::HEARING && page_ != FACE && page_ != DANCE_PAGE && pop_ == NONE; ears != listens()) {        // it goes on listening after an answer, and everybody should see how to end that
+    if (const bool ears = life.mode() == Life::HEARING && page_ != FACE && !alone_on_it() && pop_ == NONE; ears != listens()) {        // it goes on listening after an answer, and everybody should see how to end that
         if (stop_) lv_obj_delete(stop_), stop_ = nullptr;
         else stop_ = button(root_, 234, 3, 78, 36, look().card, ICON_MIC, "Stop", look().text, tapped, this, HANG_UP);
         if (clock_) show(clock_, !ears);
@@ -309,7 +325,7 @@ void Boop::tick(float dt, uint32_t now)
     if (!quiet) rest_ = 0;
     if (answered_ && quiet && rest_ > answer_ && pop_ == NONE) go(FACE, -1);
     else if (page_ != FACE && quiet && rest_ > 45 && pop_ == NONE) go(FACE, -1);
-    if (note_due_ && pop_ == NONE && page_ != DANCE_PAGE && !dark_ && quiet && !finger_down) {                 // a warning waits until nobody talks or dances
+    if (note_due_ && pop_ == NONE && !alone_on_it() && !dark_ && quiet && !finger_down) {                 // a warning waits until nobody talks or dances
         note_due_ = false;
         const Notice* n = nullptr;
         for (const Notice& x : know.notices) if (x.bad && !x.trains && (!n || mark_of(x.title) == news_)) n = &x;       // the new one is the headline, the others stand under it
@@ -399,7 +415,7 @@ void Boop::touch(int x, int y, bool down)
     if (first) early = new_ > 0.15f || (new_ > 0 && abs(x - x0_) < 30 && abs(y - y0_) < 30);               // a quarter of a second for everybody, and longer for the second one of two quick taps
     if (first) x0_ = x, y0_ = y, land = finger, down_t_ = 0, used_ = moved_ = watched_ = woke_ = looked_ = false, button_ = lv_indev_search_obj(root_, &finger);       // LVGL's "active object" is only there while LVGL itself is at work
     if (first && page_ != FACE) life.wake();                                    // nobody can sleep while somebody turns the pages
-    if (first && dances()) { used_ = true, lv_indev_wait_release(lv_indev_get_next(nullptr)), host->sound("pop"), go(FACE, -1); return; }          // a finger ends it, wherever it lands
+    if (first && alone_on_it() && pop_ == NONE) { used_ = true, lv_indev_wait_release(lv_indev_get_next(nullptr)), host->sound("pop"), go(FACE, -1); return; }         // a finger ends it, wherever it lands
     x_ = down ? x : x_, y_ = down ? y : y_;
     const int dx = x_ - x0_, dy = y_ - y0_;
     lv_indev_t* in = lv_indev_get_next(nullptr);
@@ -522,6 +538,7 @@ void Boop::open(Pop p)
     lv_obj_set_style_outline_width(all, 3, 0), lv_obj_set_style_outline_color(all, ink(look().card2), 0);               // its edge, which one only sees while it moves
     overlay_ = p == PANEL || p == DETAILS ? all : pane(lv_screen_active(), 0, 0, WIDE_PX, HIGH_PX);
     lv_obj_add_flag(overlay_, LV_OBJ_FLAG_CLICKABLE);
+    dot();
     if (p == PANEL || p == DETAILS) {
         if (p == PANEL) build_panel(); else now_->details(overlay_);
         return;
